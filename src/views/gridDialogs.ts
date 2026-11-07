@@ -256,7 +256,7 @@ export function openGridConfirm(grids: VenueGrid[], empty: string[] = []): void 
         </div>`
           : ''
       }
-      <p class="note small">その日に同じ名前のシートがあれば中身を置き換え、無ければシートとして追加します。会場図の画像は消えません。</p>
+      <p class="note small">その日に同じ名前のシートがあれば中身を置き換え、無ければシートとして追加します。</p>
       <div class="actions">
         <button type="button" class="btn" data-act="back">戻る</button>
         <span class="spacer"></span>

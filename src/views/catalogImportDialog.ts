@@ -35,14 +35,20 @@ export function openCatalogImport(onDone?: () => void): void {
       <h2>サークル一覧を取り込む</h2>
       <p class="note">イベント公式サイトのサークル一覧などを取り込みます。PCでの操作がおすすめです。</p>
       <ol class="steps note">
-        <li>一覧のページをブラウザで開き、Ctrl+S(Macは⌘+S)で保存して、その .html ファイルを選ぶ</li>
+        <li>一覧のページをブラウザで開き、Ctrl+S(Macは⌘+S)で保存して、その .html ファイルを選ぶ(ページが分かれていれば、まとめて何枚でも選べます)</li>
         <li>または、ページ上の表を選択してコピーし、下の枠に貼り付ける</li>
       </ol>
       <label class="btn file-btn">ファイルを選ぶ(.html / .csv)
-        <input type="file" accept=".html,.htm,.csv,.txt,text/html,text/csv,text/plain" data-act="file" hidden>
+        <input type="file" accept=".html,.htm,.csv,.txt,text/html,text/csv,text/plain" data-act="file" multiple hidden>
       </label>
       <textarea class="paste-box" rows="2" placeholder="ここに表を貼り付け(Ctrl+V)" data-act="paste"></textarea>
       <div data-mapping></div>
+      ${current ? `
+      <fieldset class="import-mode" data-mode hidden>
+        <legend>今の一覧(${current}件)はどうしますか</legend>
+        <label><input type="radio" name="mode" value="add" checked> 追加する<small>(同じ配置番号・サークル名は上書き)</small></label>
+        <label><input type="radio" name="mode" value="replace"> 置き換える<small>(取り込む日の分を入れ替え)</small></label>
+      </fieldset>` : ''}
       <p class="error" data-error hidden></p>
       <div class="actions">
         <span class="spacer"></span>
@@ -55,6 +61,9 @@ export function openCatalogImport(onDone?: () => void): void {
       const mappingEl = sheet.querySelector<HTMLElement>('[data-mapping]')!;
       const saveBtn = sheet.querySelector<HTMLButtonElement>('[data-act=save]')!;
       const errorEl = sheet.querySelector<HTMLElement>('[data-error]')!;
+      const modeEl = sheet.querySelector<HTMLElement>('[data-mode]');
+      const mode = (): 'add' | 'replace' =>
+        sheet.querySelector<HTMLInputElement>('input[name=mode]:checked')?.value === 'replace' ? 'replace' : 'add';
       let table: Table = [];
       let source = '';
       let entries: CatalogRec[] = [];
@@ -74,6 +83,7 @@ export function openCatalogImport(onDone?: () => void): void {
         source = src;
         const { columns, headerRow } = guessColumns(table);
         mappingEl.innerHTML = renderMapping(table, columns, headerRow, multiDay);
+        if (modeEl) modeEl.hidden = false;
         refresh();
       };
 
@@ -96,19 +106,26 @@ export function openCatalogImport(onDone?: () => void): void {
         });
         entries = result.entries;
         const preview = mappingEl.querySelector<HTMLElement>('[data-preview]')!;
-        preview.innerHTML = renderPreview(entries, result.skipped, current);
+        preview.innerHTML = renderPreview(entries, result.skipped);
         saveBtn.disabled = entries.length === 0;
         saveBtn.textContent = entries.length ? `${entries.length}件を保存` : '保存';
       };
 
       sheet.querySelector<HTMLInputElement>('[data-act=file]')!.addEventListener('change', async (e) => {
         const input = e.target as HTMLInputElement;
-        const file = input.files?.[0];
+        const files = [...(input.files ?? [])];
         input.value = '';
-        if (!file) return;
-        const text = decodeText(await file.arrayBuffer());
-        const isHtml = /\.html?$/i.test(file.name) || /<table[\s>]/i.test(text);
-        load(isHtml ? largestTable(tablesFromHtml(text)) : tableFromText(text), file.name);
+        if (files.length === 0) return;
+        // 何枚か選んだときは、それぞれの表をつなげて1つの表として読む(見出し行は配置番号が読めないので自然に飛ばされる)
+        const tables: Table = [];
+        for (const file of files) {
+          const text = decodeText(await file.arrayBuffer());
+          const isHtml = /\.html?$/i.test(file.name) || /<table[\s>]/i.test(text);
+          const t = isHtml ? largestTable(tablesFromHtml(text)) : tableFromText(text);
+          if (t) tables.push(...t);
+        }
+        const names = files.map((f) => f.name);
+        load(tables, names.length > 3 ? `${names.slice(0, 3).join('、')} ほか${names.length - 3}件` : names.join('、'));
       });
 
       // 貼り付け: コピーした表はHTMLとしても入っているので、リンク(X・HOME)まで読める
@@ -133,14 +150,15 @@ export function openCatalogImport(onDone?: () => void): void {
         try {
           // 取り込んだ日の分だけ入れ替える(単日イベントなら全体)
           const dayIds = multiDay ? [...new Set(entries.map((x) => x.dayId))] : state.days.map((d) => d.id);
-          await saveCatalog(entries, dayIds, source);
+          const m = current ? mode() : 'replace';
+          const { added, updated } = await saveCatalog(entries, dayIds, source, m);
           const diffs = diffWithCatalog(await circlesOfEvent(), state.catalog);
           closeDialog();
-          toast(
-            diffs.length
-              ? `${entries.length}件を保存しました。一覧と違うサークルが${diffs.length}件あります(「データ」で確認)`
-              : `${entries.length}件を保存しました`,
-          );
+          const saved =
+            m === 'add'
+              ? `${added}件を追加${updated ? `・${updated}件を上書き` : ''}しました(全${state.catalog.length}件)`
+              : `${entries.length}件を保存しました`;
+          toast(diffs.length ? `${saved}。一覧と違うサークルが${diffs.length}件あります(右上の「⋯」→「サークル」で確認)` : saved);
           onDone?.();
         } catch (err) {
           showError(`保存に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
@@ -178,7 +196,7 @@ function renderMapping(table: Table, cols: CatalogColumns, headerRow: number, mu
     <div data-preview></div>`;
 }
 
-function renderPreview(entries: CatalogRec[], skipped: number, current: number): string {
+function renderPreview(entries: CatalogRec[], skipped: number): string {
   if (entries.length === 0) {
     return `<p class="error">配置番号とサークル名を読み取れた行がありません。列の割り当てを確認してください。</p>`;
   }
@@ -186,7 +204,6 @@ function renderPreview(entries: CatalogRec[], skipped: number, current: number):
   return `
     <p class="note">
       ${entries.length}件を読み取りました${skipped ? `(見出しなど ${skipped}行は読み込みません)` : ''}
-      ${current ? `<br><span class="warn-text">今の一覧(${current}件)は置き換えます。買い物リストはそのままです。</span>` : ''}
     </p>
     <ul class="bk-list">
       ${sample

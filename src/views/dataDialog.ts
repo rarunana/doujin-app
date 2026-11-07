@@ -1,46 +1,53 @@
-// データ画面: JSONファイルへの書き出しと読み込み(バックアップ、PC→スマホ反映)。
+// データ(右上の「⋯」): 合計の表示と、サークル・会場図・書き出し・読み込み。
+// 「⋯」の位置から小窓で開き、同じ場所に閉じる ✕ を出す。各項目は押すと中が開く。
+// イベントが無いとき(最初の画面の「ファイルから読み込む」)は、読み込みだけを下からの画面で出す。
 
 import { backupFileName, parseBackup } from '../backup.js';
 import type { Backup } from '../backup.js';
 import { diffWithCatalog } from '../catalog.js';
 import type { CatalogDiff } from '../catalog.js';
 import { dayName } from '../dayResolve.js';
-import { circlesOfEvent, clearCatalog, currentEvent, exportData, hasMaps, importData, state } from '../store.js';
+import { circlesOfEvent, clearCatalog, currentEvent, exportData, importData, state } from '../store.js';
 import type { ImportMode } from '../store.js';
 import { esc, spaceLabel } from '../util.js';
 import { openBulkDialog } from './bulkDialog.js';
 import { openCatalogImport } from './catalogImportDialog.js';
 import { openCatalogPicker } from './catalogPickDialog.js';
 import { closeDialog, download, openDialog, toast } from './dialog.js';
+import { renderSummary } from './mainView.js';
+import { mapMenuPart } from './mapView.js';
 
 const LAST_EXPORT_KEY = 'doujin-shopping:lastExport';
 
-export async function openDataDialog(): Promise<void> {
-  const ev = currentEvent();
-  const diffs = ev && state.catalog.length ? diffWithCatalog(await circlesOfEvent(), state.catalog) : [];
-  const anyMaps = state.events.length ? await hasMaps(state.events.map((e) => e.id)) : false;
-  const canShare = typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
+export type DataSection = 'circles' | 'map' | 'export' | 'import';
 
-  const exportPart = state.events.length
+/** 項目(押すと中が開く) */
+function section(key: DataSection, title: string, body: string, open: boolean): string {
+  return `
+    <details class="dm-sec" data-sec="${key}"${open ? ' open' : ''}>
+      <summary><span>${title}</span><span class="dm-chev" aria-hidden="true"></span></summary>
+      <div class="dm-body">${body}</div>
+    </details>`;
+}
+
+export async function openDataDialog(opts: { anchor?: HTMLElement; open?: DataSection } = {}): Promise<void> {
+  const ev = currentEvent();
+  // 「⋯」の位置から開く。画面が描き直されてボタンが作り直されていたら、今のボタンを探す(開き直すとき)
+  const anchor = ev ? (opts.anchor?.isConnected ? opts.anchor : document.querySelector<HTMLElement>('.more-btn') ?? undefined) : undefined;
+  const reopen = (open: DataSection): void => void openDataDialog({ open });
+
+  const diffs = ev && state.catalog.length ? diffWithCatalog(await circlesOfEvent(), state.catalog) : [];
+  const canShare = typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
+  const map = ev ? await mapMenuPart({ close: closeDialog, reopen: () => reopen('map') }) : null;
+
+  const exportPart = ev
     ? `
-      <section class="data-sec">
-        <h3>書き出し</h3>
-        <p class="note">バックアップや、別の端末へデータを移すときに使います。</p>
-        <div class="radios stack">
-          ${ev ? `<label class="radio"><input type="radio" name="scope" value="current" checked>このイベント(${esc(ev.name)})</label>` : ''}
-          <label class="radio"><input type="radio" name="scope" value="all"${ev ? '' : ' checked'}>すべてのイベント(${state.events.length}件)</label>
-        </div>
-        ${
-          anyMaps
-            ? `<label class="check-line"><input type="checkbox" name="withMaps" checked>会場図の画像も含める(ファイルが大きくなります)</label>`
-            : ''
-        }
+        <p class="note">「${esc(ev.name)}」をファイル(.json)に書き出します。バックアップや、別の端末へデータを移すときに使います。</p>
         <div class="btn-row">
           ${canShare ? '<button type="button" class="btn primary" data-act="share">共有・保存…</button>' : ''}
           <button type="button" class="btn${canShare ? '' : ' primary'}" data-act="download">ダウンロード</button>
         </div>
-        <p class="note small">${lastExportText()}</p>
-      </section>`
+        <p class="note small" data-last-export>${lastExportText()}</p>`
     : '';
 
   const bulkPart = ev
@@ -55,31 +62,37 @@ export async function openDataDialog(): Promise<void> {
       </section>`
     : '';
 
-  const catalogPart = ev ? renderCatalogPart(diffs) : '';
-
-  openDialog(
-    `
-    <div class="sheet">
-      <h2>データ</h2>
-      ${catalogPart}
-      ${bulkPart}
-      ${exportPart}
-      <section class="data-sec">
-        <h3>読み込み</h3>
+  const importPart = `
         <p class="note">書き出したファイル(.json)を選ぶと、内容を確認してから取り込みます。</p>
         <label class="btn file-btn">ファイルを選ぶ
           <input type="file" accept=".json,application/json" data-act="file" hidden>
         </label>
-        <div data-preview></div>
-      </section>
-      <p class="error" data-error hidden></p>
-      <div class="actions">
-        <span class="spacer"></span>
-        <button type="button" class="btn" data-act="close">閉じる</button>
+        <div data-preview></div>`;
+
+  const open = (k: DataSection): boolean => opts.open === k || !ev;
+  openDialog(
+    `
+    <div class="sheet data-menu">
+      <div class="dm-head">
+        <h2>データ</h2>
+        <button type="button" class="dm-close" data-act="close" aria-label="閉じる">✕</button>
       </div>
+      ${ev ? renderSummary(ev.budget) : ''}
+      ${ev ? section('circles', 'サークル', `${renderCatalogPart(diffs)}${bulkPart}`, open('circles')) : ''}
+      ${ev && map ? section('map', '会場図', map.html, open('map')) : ''}
+      ${ev ? section('export', '書き出し', exportPart, open('export')) : ''}
+      ${section('import', 'ファイル読み込み(.json)', importPart, open('import'))}
+      <p class="error" data-error hidden></p>
     </div>`,
     (root) => {
       const sheet = root.querySelector<HTMLElement>('.sheet')!;
+      const mapBody = sheet.querySelector<HTMLElement>('[data-sec=map] .dm-body');
+      if (map && mapBody) map.bind(mapBody);
+      // 開いた項目が見えるように(下の方の項目を開いたとき)
+      sheet.addEventListener('toggle', (e) => {
+        const d = e.target as HTMLDetailsElement;
+        if (d.open) d.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }, true);
       const errorEl = sheet.querySelector<HTMLElement>('[data-error]')!;
       const showError = (msg: string): void => {
         errorEl.textContent = msg;
@@ -87,16 +100,13 @@ export async function openDataDialog(): Promise<void> {
       };
 
       const buildFile = async (): Promise<File> => {
-        const scope = sheet.querySelector<HTMLInputElement>('[name=scope]:checked')?.value;
-        const withMaps = sheet.querySelector<HTMLInputElement>('[name=withMaps]')?.checked ?? false;
-        const data = await exportData(scope === 'current' && ev ? [ev.id] : undefined, withMaps);
-        const name = backupFileName(scope === 'current' && ev ? ev.name : 'すべて');
-        return new File([JSON.stringify(data, null, 1)], name, { type: 'application/json' });
+        const data = await exportData([ev!.id]);
+        return new File([JSON.stringify(data, null, 1)], backupFileName(ev!.name), { type: 'application/json' });
       };
 
       sheet.addEventListener('click', async (e) => {
         const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
-        if (!btn) return;
+        if (!btn || btn.closest('[data-sec=map]')) return; // 会場図の中のボタンは、会場図の側で受け取る
         showError('');
         try {
           switch (btn.dataset.act) {
@@ -173,6 +183,7 @@ export async function openDataDialog(): Promise<void> {
         preview.innerHTML = renderPreview(file.name, result.data, result.dropped);
       });
     },
+    { anchor },
   );
 }
 
@@ -236,9 +247,8 @@ function renderPreview(fileName: string, b: Backup, dropped: number): string {
       const circles = b.circles.filter((c) => dayIds.has(c.dayId)).length;
       const items = b.items.filter((i) => dayIds.has(i.dayId)).length;
       const tag = existing.has(e.id) ? '<span class="badge warn">同じイベントあり</span>' : '<span class="badge new">新規</span>';
-      const maps = (b.maps ?? []).filter((m) => m.eventId === e.id).length;
       const cat = (b.catalog ?? []).filter((x) => x.eventId === e.id).length;
-      const extra = `${cat ? `・一覧${cat}件` : ''}${maps ? `・会場図${maps}枚` : ''}`;
+      const extra = cat ? `・一覧${cat}件` : '';
       return `<li><strong>${esc(e.name)}</strong>${tag}<small>${dayIds.size}日・${circles}サークル・頒布物${items}件${extra}</small></li>`;
     })
     .join('');
@@ -269,7 +279,7 @@ function markExported(sheet: HTMLElement): void {
   } catch {
     /* 記録できなくても書き出し自体は成功している */
   }
-  const note = sheet.querySelector('.data-sec .note.small');
+  const note = sheet.querySelector('[data-last-export]');
   if (note) note.textContent = lastExportText();
 }
 

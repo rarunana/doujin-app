@@ -4,7 +4,7 @@ import { isInList, searchCatalog } from '../catalog.js';
 import { deleteCircle, itemsOf, saveCircle, state } from '../store.js';
 import type { CircleRec, ItemRec, Priority } from '../types.js';
 import { esc, spaceLabel, toInt, toXHandle, uid, yen } from '../util.js';
-import { closeDialog, openDialog, val } from './dialog.js';
+import { closeDialog, focusOnDesktop, openDialog, val } from './dialog.js';
 
 export function openCircleDialog(circleId?: string): void {
   const existing = state.circles.find((c) => c.id === circleId);
@@ -83,7 +83,8 @@ export function openCircleDialog(circleId?: string): void {
       if (items.length === 0) rows.insertAdjacentHTML('beforeend', itemRow());
       updateSum();
 
-      root.querySelector<HTMLInputElement>(catalog.length && !existing ? '[name=catq]' : '[name=name]')?.focus();
+      // PC では最初の入力欄に入る。スマホではキーボードが開いて画面が狭くなるので、触るまで入らない
+      focusOnDesktop(root.querySelector<HTMLInputElement>(catalog.length && !existing ? '[name=catq]' : '[name=name]'));
 
       // ---- 一覧から探す ----
       const catq = form.querySelector<HTMLInputElement>('[name=catq]');
@@ -132,7 +133,7 @@ export function openCircleDialog(circleId?: string): void {
           set('xHandle', entry.xHandle ? `@${entry.xHandle}` : '');
           if (catq) catq.value = '';
           if (cands) cands.innerHTML = `<li class="cand-none">「${esc(entry.name)}」の配置・ペンネーム・Xを入れました</li>`;
-          form.querySelector<HTMLInputElement>('.item-row [name=iname]')?.focus({ preventScroll: true });
+          focusOnDesktop(form.querySelector<HTMLInputElement>('.item-row [name=iname]'), { preventScroll: true });
         } else if (act === 'add-item') {
           rows.insertAdjacentHTML('beforeend', itemRow());
           rows.querySelector<HTMLInputElement>('.item-row:last-child [name=iname]')?.focus();

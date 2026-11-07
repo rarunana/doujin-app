@@ -1,72 +1,69 @@
 // マップ画面: 会場図の上にサークルのピンを表示する。
 // ・指2本(ピンチ)/ホイール/ボタンで拡大縮小、ドラッグで移動、ダブルタップで拡大
 // ・ピンをタップすると、そのサークルのカード(チェックもできる)を下に表示
-// ・「ピンを置く」モード: サークルを選んで地図をタップすると配置。ピンはドラッグで動かせる
-// ・「島の編集」モード(L1): 会場図の島を長方形で囲み、各辺の番号を入れると、
-//   配置番号からピンの位置が自動で決まる(手で置いたピンがあればそちらが優先)
-// ・会場データ(マス目)がある日は、画像の代わりにマス目を描いて表示し、配置番号から位置を決める
-//   (会場データに無い番号のサークルだけ、手でピンを置ける)。
+// ・会場図は会場データ(マス目)。マス目を描いて表示し、配置番号からピンの位置を決める
+// ・「ピンを置く」モード: 会場データに無い番号のサークルだけ、地図をタップして手で置ける。ピンはドラッグで動かせる
 //   会場データは1日に何枚も持てる(シート)。上のタブで切り替え、サークルは配置番号が見つかったシートに出る
 // ・動線(「動線」をオン): 回る順番の番号をピンに出し、まだ買っていないサークルを順に結ぶ線を描く。
 //   線は最後に買い終わったサークル(無ければスタート地点)から始まり、次に行くサークルを強調する。
 //   距離は通路に沿って測る(計算は C++ / WebAssembly。src/route/)
 //
 // 画面全体は状態が変わるたびに描き直されるが、この画面の要素は作り直さずに付け替える
-// (画像の読み込み直しや、拡大・移動の状態が失われるのを防ぐため)。
+// (会場図の描き直しや、拡大・移動の状態が失われるのを防ぐため)。
 
-import { buildIslandIndex, islandSpaces, matchesBlock, parseNumbers, SIDES } from '../islands.js';
-import type { IslandIndex, Side } from '../islands.js';
 import {
   deleteGrid,
-  deleteIsland,
-  deleteMap,
   getGrids,
-  getMap,
   itemsOf,
   reorderGrids,
-  saveIsland,
-  saveMap,
   setCirclePos,
   setFilter,
   setSheetPref,
+  setView,
   sheetPref,
   state,
 } from '../store.js';
-import type { CircleRec, GridRec, IslandRec } from '../types.js';
+import type { CircleRec, GridRec } from '../types.js';
 import { buildGridIndex, CELL_PX, gridFromTokens, renderGridSvg, resolveGrid, spaceCount } from '../venueGrid.js';
 import type { GridIndex, ResolvedGrid } from '../venueGrid.js';
-import { compareSpace, esc, spaceLabel, uid } from '../util.js';
-import { closeDialog, openDialog, toast } from './dialog.js';
+import { compareSpace, esc, spaceLabel } from '../util.js';
+import { toast } from './dialog.js';
+import { openActionMenu } from './statusMenu.js';
 import { blocksHtml, exportGridCsv, issuesHtml, openBlockRename, openGridPicker } from './gridDialogs.js';
-import { routeMapFromGrid, routeMapFromImage } from '../route/build.js';
+import { routeMapFromGrid } from '../route/build.js';
 import type { RouteMap } from '../route/build.js';
 import { parseStartKey, remaining } from '../route/plan.js';
 import type { PlanInput, RemainingRoute } from '../route/plan.js';
-import { computeRoute, distText, openRouteEditDialog, openRoutePlanDialog } from './routeView.js';
+import { distText, openRouteEditDialog, openRoutePlanDialog } from './routeView.js';
 import { isDone, renderCircle } from './mainView.js';
 
 interface Viewport {
   s: number; // 拡大率(画像1pxが画面で何px か)
   tx: number; // 画像の左上の画面上の位置
   ty: number;
-  fitted: boolean; // 全体表示のままか(画面の大きさが変わったら合わせ直す)
+  fitted: boolean; // 合わせた表示のままか(画面の大きさが変わったら合わせ直す)
+  axis?: FitAxis; // 何に合わせたか
 }
 
-type Mode = 'view' | 'place' | 'island';
+type Mode = 'view' | 'place';
+/** 表示の合わせ方: all = 全体が入る / w = 横幅 / h = 縦幅 */
+type FitAxis = 'all' | 'w' | 'h';
 
 let root: HTMLElement | null = null;
 let wrap!: HTMLElement;
 let layer!: HTMLElement;
 let img!: HTMLImageElement;
-let islLayer!: HTMLElement;
 let pinLayer!: HTMLElement;
 let bar!: HTMLElement;
 let tabs!: HTMLElement;
+let zoomBar!: HTMLElement;
+let zoomSlider!: HTMLInputElement;
+let sliding = false;
 let panel!: HTMLElement;
 let empty!: HTMLElement;
 
 let loadedView = ''; // 表示中の「日|シート」(拡大・移動の状態を覚えておく単位)
-let loadedKey = ''; // 表示中のもの(会場データ/画像)と更新時刻
+let loadedKey = ''; // 表示中の会場データと更新時刻
 
 /** 会場データの1枚(シート)と、読み取った結果 */
 interface SheetView {
@@ -77,11 +74,10 @@ interface SheetView {
 let sheets: SheetView[] = []; // この日のシート(並び順)
 let sheetsSig = '';
 const sheetCache = new Map<string, SheetView>(); // id → 読み取った結果(更新時刻が同じなら使い回す)
-let gridRec: GridRec | null = null; // 表示中のシート(あれば画像の代わりに表示)
+let gridRec: GridRec | null = null; // 表示中のシート
 let gridRes: ResolvedGrid | null = null;
 let gridIdx: GridIndex | null = null;
 const multi = (): boolean => sheets.length > 1;
-let hasImage = false; // この日に会場図の画像があるか(会場データ表示中も)
 let imgW = 0;
 let imgH = 0;
 let objectUrl: string | null = null;
@@ -124,7 +120,7 @@ function setRouteOn(on: boolean): void {
 let routeSvg!: SVGGElement; // 線を入れる <g>。拡大・移動は transform で合わせる(線の太さは画面上で一定)
 let routeData: { key: string; rr: RemainingRoute; map: RouteMap } | null = null;
 let routeBusy = ''; // 計算中の内容(同じ内容で何度も計算しないように)
-let routeMapCache: { src: unknown; islands: IslandRec[]; w: number; map: RouteMap } | null = null;
+let routeMapCache: { src: ResolvedGrid; map: RouteMap } | null = null;
 
 const viewports = new Map<string, Viewport>(); // 日ごとに拡大・移動の状態を覚えておく
 let vp: Viewport = { s: 1, tx: 0, ty: 0, fitted: true };
@@ -132,8 +128,6 @@ let vp: Viewport = { s: 1, tx: 0, ty: 0, fitted: true };
 let mode: Mode = 'view';
 let selected: string | null = null; // カードを出しているサークル
 let target: string | null = null; // ピンを置く対象のサークル
-let selIsland: string | null = null; // 編集中の島
-let drawArmed = false; // 「＋島を追加」の後、次のドラッグで島を描く
 
 /** 画面内の置き場所(#map-host)に、マップ画面を付ける */
 export function mountMap(host: HTMLElement): void {
@@ -154,14 +148,18 @@ function build(): void {
     <div class="map-wrap">
       <div class="map-layer"><img class="map-img" alt="会場図" draggable="false"></div>
       <svg class="route-layer" xmlns="http://www.w3.org/2000/svg"><g class="route-g"></g></svg>
-      <div class="isl-layer"></div>
       <div class="pin-layer"></div>
       <div class="map-ctl" role="group" aria-label="拡大縮小">
         <button type="button" data-mact="zoom-in" aria-label="拡大">＋</button>
         <button type="button" data-mact="zoom-out" aria-label="縮小">－</button>
-        <button type="button" data-mact="fit" aria-label="全体を表示">全体</button>
+        <button type="button" data-mact="fit" class="fit-btn" aria-label="縦幅に合わせる"><span class="fit-ico" aria-hidden="true">↕</span><small>縦幅</small></button>
       </div>
       <div class="map-empty" hidden></div>
+    </div>
+    <div class="map-zoom" hidden>
+      <span aria-hidden="true">－</span>
+      <input type="range" min="0" max="1000" step="1" data-mact="zoom-slider" aria-label="拡大率(指で左右に動かして拡大・縮小)">
+      <span aria-hidden="true">＋</span>
     </div>
     <div class="map-panel"></div>`;
   bar = root.querySelector('.map-bar')!;
@@ -170,18 +168,26 @@ function build(): void {
   layer = root.querySelector('.map-layer')!;
   img = root.querySelector('.map-img')!;
   routeSvg = root.querySelector('.route-g')!;
-  islLayer = root.querySelector('.isl-layer')!;
   pinLayer = root.querySelector('.pin-layer')!;
   panel = root.querySelector('.map-panel')!;
   empty = root.querySelector('.map-empty')!;
+  zoomBar = root.querySelector('.map-zoom')!;
+  zoomSlider = zoomBar.querySelector('input')!;
 
   root.addEventListener('click', onClick);
   root.addEventListener('change', onChange);
-  root.addEventListener('input', onInput);
+  // 拡大率のスライダー: 指を左右に動かすだけで拡大・縮小する(画面の中央を中心に)
+  zoomSlider.addEventListener('input', () => {
+    const [lo, hi] = scaleRange();
+    const s = lo * (hi / lo) ** (Number(zoomSlider.value) / 1000);
+    sliding = true; // 動かしている最中は、つまみの位置を書き戻さない(指の位置とずれないように)
+    zoomAt(wrap.clientWidth / 2, wrap.clientHeight / 2, s / vp.s);
+    sliding = false;
+  });
   setupGestures();
   new ResizeObserver(() => {
     if (!imgW) return;
-    if (vp.fitted) fit();
+    if (vp.fitted) fit(vp.axis);
     apply();
   }).observe(wrap);
 }
@@ -192,7 +198,7 @@ async function loadMapIfNeeded(): Promise<void> {
   const dayId = state.dayId;
   if (!dayId) return;
   const token = ++loadToken;
-  const [grids, rec] = await Promise.all([getGrids(dayId), getMap(dayId)]);
+  const grids = await getGrids(dayId);
   if (token !== loadToken) return; // 途中で日が切り替わった
 
   // シートの一覧(読み取りは更新時刻が変わったものだけ)
@@ -211,15 +217,14 @@ async function loadMapIfNeeded(): Promise<void> {
     sheetOfCache = new WeakMap();
   }
   const cur = sheets.find((v) => v.rec.id === sheetPref(dayId)) ?? sheets[0] ?? null;
-  const view = `${dayId}|${cur ? cur.rec.id : 'img'}`;
-  const key = cur ? `grid:${cur.rec.id}:${cur.rec.updatedAt}:${gridColorOn() ? 'c' : 'm'}` : rec ? `img:${rec.updatedAt}` : '';
-  hasImage = !!rec;
+  const view = `${dayId}|${cur ? cur.rec.id : '-'}`;
+  const key = cur ? `grid:${cur.rec.id}:${cur.rec.updatedAt}:${gridColorOn() ? 'c' : 'm'}` : '';
   if (view === loadedView && key === loadedKey) {
     if (sheetsChanged) renderAll(); // シートの追加・並べ替えなど(表示中の図は同じ)
     return;
   }
 
-  const sameView = view === loadedView; // 同じ日・同じシートで、中身だけ変わった(差し替え・ブロック名の変更)
+  const sameView = view === loadedView; // 同じ日・同じシートで、中身だけ変わった(読み込み直し・ブロック名の変更)
   if (loadedView && !sameView) viewports.set(loadedView, vp);
   loadedView = view;
   loadedKey = key;
@@ -239,10 +244,6 @@ async function loadMapIfNeeded(): Promise<void> {
     imgW = Math.round(w * k);
     imgH = Math.round(h * k);
     objectUrl = URL.createObjectURL(new Blob([renderGridSvg(gridRes, { color: gridColorOn() })], { type: 'image/svg+xml' }));
-  } else if (rec) {
-    imgW = rec.width;
-    imgH = rec.height;
-    objectUrl = URL.createObjectURL(rec.blob);
   } else {
     imgW = imgH = 0;
     img.removeAttribute('src');
@@ -256,24 +257,12 @@ async function loadMapIfNeeded(): Promise<void> {
     const saved = viewports.get(view);
     if (saved && !saved.fitted) vp = { ...saved };
     else fit();
-  } else if (!gridRes) fit(); // 画像の差し替え。会場データの更新(ブロック名の変更など)では見ている場所を保つ
+  } // 同じシートの更新(ブロック名の変更など)では見ている場所を保つ
   apply();
   renderAll();
 }
 
-// ---------------------------------------------------------------- ピンの位置(手動 → 島から自動)
-
-const dayIslands = (): IslandRec[] => state.islands.filter((x) => x.dayId === state.dayId);
-
-let indexCache: { islands: IslandRec[]; w: number; h: number; index: IslandIndex } | null = null;
-function islandIndex(): IslandIndex {
-  const islands = dayIslands();
-  const c = indexCache;
-  if (!c || c.w !== imgW || c.h !== imgH || c.islands.length !== islands.length || c.islands.some((x, i) => x !== islands[i])) {
-    indexCache = { islands, w: imgW, h: imgH, index: buildIslandIndex(islands, imgW, imgH) };
-  }
-  return indexCache!.index;
-}
+// ---------------------------------------------------------------- ピンの位置
 
 // ---- 会場データのシート ----
 
@@ -322,27 +311,14 @@ function switchSheet(id: string): void {
   setSheetPref(state.dayId, id);
 }
 
-/** 配置番号から決まる位置(会場データがあればそれ、無ければ島から) */
-function autoPos(c: CircleRec): { x: number; y: number } | null {
-  if (!imgW) return null;
-  return gridIdx ? gridIdx.find(c) : islandIndex().find(c);
-}
-
-/**
- * ピンの位置。
- * 会場データ表示中: 会場データの位置 → 手で置いた位置(会場データに無い番号のとき)
- * 画像表示中: 手で置いた位置 → 島から計算した位置
- */
+/** ピンの位置: 会場データの位置 → 手で置いた位置(会場データに無い番号のとき) */
 function posOf(c: CircleRec): { x: number; y: number; auto: boolean } | null {
-  if (gridIdx) {
-    if (sheetIdOf(c) !== gridRec!.id) return null; // 別のシートにある
-    const g = gridIdx.find(c);
-    if (g) return { ...g, auto: true };
-  }
+  if (!gridIdx) return null;
+  if (sheetIdOf(c) !== gridRec!.id) return null; // 別のシートにある
+  const g = gridIdx.find(c);
+  if (g) return { ...g, auto: true };
   if (c.x !== undefined && c.y !== undefined) return { x: c.x, y: c.y, auto: false };
-  if (gridIdx) return null;
-  const p = autoPos(c);
-  return p ? { ...p, auto: true } : null;
+  return null;
 }
 
 /** 会場データ(どれかのシート)で位置が決まっていて、手では動かせないサークル */
@@ -352,15 +328,12 @@ const fixedByGrid = (c: CircleRec | undefined): boolean => !!(c && autoSheetOf(c
 
 function renderAll(): void {
   if (!root) return;
-  if ((mode !== 'view' && !imgW) || (mode === 'island' && gridIdx)) mode = 'view';
+  if (mode !== 'view' && !imgW) mode = 'view';
   if (selected && !state.circles.some((c) => c.id === selected)) selected = null;
   if (target && !state.circles.some((c) => c.id === target)) target = null;
-  if (selIsland && !dayIslands().some((x) => x.id === selIsland)) selIsland = null;
-  root.classList.toggle('mode-island', mode === 'island');
   renderBar();
   renderTabs();
   renderEmpty();
-  renderIslands();
   updateRoute();
   renderPins();
   renderPanel();
@@ -371,16 +344,11 @@ function renderAll(): void {
 const routeMeta = () => state.days.find((d) => d.id === state.dayId)?.route;
 const showRoute = (): boolean => routeOn && mode === 'view' && imgW > 0;
 
-/** 動線の計算に使う地図(会場データがあればマス目、無ければ画像 + 島) */
+/** 動線の計算に使う地図(表示中の会場データのマス目) */
 function routeMap(): RouteMap {
-  const islands = dayIslands();
-  const src = gridRes ?? img.src;
-  const c = routeMapCache;
-  if (c && c.src === src && c.w === imgW && c.islands.length === islands.length && c.islands.every((x, i) => x === islands[i])) {
-    return c.map;
-  }
-  const map = gridRes ? routeMapFromGrid(gridRes) : routeMapFromImage(imgW, imgH, islands);
-  routeMapCache = { src, islands, w: imgW, map };
+  if (routeMapCache && routeMapCache.src === gridRes) return routeMapCache.map;
+  const map = routeMapFromGrid(gridRes!);
+  routeMapCache = { src: gridRes!, map };
   return map;
 }
 
@@ -486,18 +454,6 @@ function renderBar(): void {
     setHtml(bar, '');
     return;
   }
-  if (mode === 'island') {
-    const n = dayIslands().length;
-    setHtml(bar, drawArmed
-      ? `<span class="map-count strong">地図の上をドラッグして島を囲んでください</span>
-         <span class="spacer"></span>
-         <button type="button" class="btn small" data-mact="isl-cancel">やめる</button>`
-      : `<span class="map-count">島の編集・${n}個</span>
-         <span class="spacer"></span>
-         <button type="button" class="btn small" data-mact="isl-add">＋島を追加</button>
-         <button type="button" class="btn small primary" data-mact="isl-done">完了</button>`);
-    return;
-  }
   const placed = state.circles.filter((c) => (multi() ? sheetIdOf(c) : posOf(c))).length;
   setHtml(bar, `
     <label class="chip-toggle"><input type="checkbox" data-mact="filter"${state.filter === 'todo' ? ' checked' : ''}>未購入のみ</label>
@@ -509,12 +465,12 @@ function renderBar(): void {
         ? '<button type="button" class="btn small primary" data-mact="place-done">完了</button>'
         : `<button type="button" class="btn small" data-mact="place-start"${state.circles.length ? '' : ' disabled'}>ピンを置く</button>`
     }
-    <button type="button" class="btn small" data-mact="map-menu">会場図</button>`);
+    ${mode === 'view' ? '<button type="button" class="btn small" data-mact="route-menu" aria-haspopup="menu">順番</button>' : ''}`);
 }
 
 /** シートのタブ(2枚以上のとき)。まだ買っていないサークルの数も出す */
 function renderTabs(): void {
-  if (!multi() || mode === 'island') {
+  if (!multi()) {
     tabs.hidden = true;
     setHtml(tabs, '');
     return;
@@ -543,27 +499,20 @@ function renderTabs(): void {
 function renderEmpty(): void {
   const has = imgW > 0;
   empty.hidden = has;
+  zoomBar.hidden = !has;
   wrap.classList.toggle('no-map', !has);
   if (has) return;
   setHtml(empty, `
     <p><strong>この日の会場図がありません</strong></p>
     <button type="button" class="btn primary file-btn" data-mact="grid-use">会場データ(マス目)を使う</button>
-    <p class="note small">東京流通センター(GSF)はアプリに入っています。Excelで作ったCSVも読み込めます。配置番号からピンの位置が自動で決まります。</p>
-    <label class="btn file-btn">画像を選ぶ
-      <input type="file" accept="image/*" data-mact="file" hidden>
-    </label>
-    <p class="note small">公式サイトやカタログの配置図の画像(PNG・JPEG)を読み込みます。画像は端末の中だけに保存されます。PDFしかない場合は、PCで画像として保存してから読み込んでください。</p>`);
+    <p class="note small">東京流通センター(GSF)はアプリに入っています。Excelで作ったCSVも読み込めます。配置番号からピンの位置が自動で決まります。</p>`);
 }
 
-/** ピンの文字: スペース番号だけ(ブロックは地図で分かるので出さない)。番号が無ければ名前の先頭 */
+/** ピンの文字: ブロックとスペース番号(例: か14b)。番号が無ければ名前の先頭 */
 function pinLabel(c: CircleRec): string {
-  return c.number || (c.name || '?').slice(0, 5);
+  return c.number ? `${c.block}${c.number}` : (c.name || '?').slice(0, 5);
 }
 
-/** 引いて見ているときの短い表示(番号だけ) */
-function pinShort(c: CircleRec): string {
-  return c.number || (c.name || '?').slice(0, 3);
-}
 
 function renderPins(): void {
   if (!imgW) {
@@ -590,15 +539,15 @@ function renderPins(): void {
       ]
         .filter(Boolean)
         .join(' ');
-      const num = n ? `<span class="pl-num">${n}</span>` : '';
-      return `<button type="button" class="${cls}" data-pin="${esc(c.id)}" aria-label="${esc(`${n ? `${n}番目 ` : ''}${spaceLabel(c)} ${c.name}`)}">${num}<span class="pl-full">${esc(pinLabel(c))}</span><span class="pl-short">${n ? '' : esc(pinShort(c))}</span></button>`;
+      // ピンは丸(回る順番の番号。順番が無いときは小さな丸)。拡大しているときだけ、上に枠なしの小さな文字で配置を出す
+      return `<button type="button" class="${cls}" data-pin="${esc(c.id)}" aria-label="${esc(`${n ? `${n}番目 ` : ''}${spaceLabel(c)} ${c.name}`)}"><span class="pl-dot">${n ?? ''}</span><span class="pl-label">${esc(pinLabel(c))}</span></button>`;
     })
     .join('');
   positionPins();
 }
 
 function positionPins(): void {
-  // 全体表示に近い倍率では、ピンが重ならないよう番号だけにする
+  // 全体表示に近い倍率では、ピンが重ならないよう丸(番号)だけにする
   pinLayer.classList.toggle('compact', vp.s < fitScale() * 1.6);
   const byId = new Map(state.circles.map((c) => [c.id, c]));
   pinLayer.querySelectorAll<HTMLElement>('[data-pin]').forEach((el) => {
@@ -609,64 +558,7 @@ function positionPins(): void {
   });
 }
 
-// ---- 島(編集モードのときだけ表示) ----
-
-function renderIslands(): void {
-  if (mode !== 'island' || !imgW) {
-    islLayer.innerHTML = '';
-    return;
-  }
-  islLayer.innerHTML = dayIslands()
-    .map((isl) => {
-      const sel = isl.id === selIsland;
-      const nums = sel
-        ? islandSpaces(isl, imgW, imgH)
-            .map((s) => `<span class="isl-num" data-nx="${s.x}" data-ny="${s.y}">${esc(s.number)}</span>`)
-            .join('')
-        : '';
-      const handles = sel
-        ? ['nw', 'ne', 'sw', 'se'].map((h) => `<span class="isl-handle h-${h}" data-handle="${h}"></span>`).join('')
-        : '';
-      return `
-        <div class="isl${sel ? ' selected' : ''}" data-isl="${esc(isl.id)}">
-          <span class="isl-label">${esc(isl.block || '(ブロック名なし)')}</span>${handles}
-        </div>${nums}`;
-    })
-    .join('');
-  positionIslands();
-}
-
-function positionIslands(): void {
-  if (mode !== 'island') return;
-  const byId = new Map(dayIslands().map((x) => [x.id, x]));
-  islLayer.querySelectorAll<HTMLElement>('[data-isl]').forEach((el) => {
-    const isl = byId.get(el.dataset.isl!);
-    if (!isl) return;
-    el.style.left = `${vp.tx + isl.x * imgW * vp.s}px`;
-    el.style.top = `${vp.ty + isl.y * imgH * vp.s}px`;
-    el.style.width = `${isl.w * imgW * vp.s}px`;
-    el.style.height = `${isl.h * imgH * vp.s}px`;
-  });
-  // 番号のマスが画面上で小さいとき(引いて見ているとき)は、文字の代わりに点で示す
-  const sel = byId.get(selIsland ?? '');
-  if (sel) {
-    const across = Math.max(parseNumbers(sel.top).length, parseNumbers(sel.bottom).length, 1);
-    const down = Math.max(parseNumbers(sel.left).length, parseNumbers(sel.right).length, 1);
-    const cell = Math.min((sel.w * imgW) / across, (sel.h * imgH) / (down + 2)) * vp.s;
-    islLayer.classList.toggle('tiny', cell < 14);
-  }
-  islLayer.querySelectorAll<HTMLElement>('.isl-num').forEach((el) => {
-    const x = Number(el.dataset.nx);
-    const y = Number(el.dataset.ny);
-    el.style.transform = `translate(${vp.tx + x * imgW * vp.s}px, ${vp.ty + y * imgH * vp.s}px) translate(-50%, -50%)`;
-  });
-}
-
 function renderPanel(): void {
-  if (mode === 'island') {
-    renderIslandPanel();
-    return;
-  }
   if (mode === 'place') {
     const list = placeList();
     const t = list.find((c) => c.id === target);
@@ -695,7 +587,7 @@ function renderPanel(): void {
         ${
           t && tp && !tp.auto
             ? `<button type="button" class="btn small danger" data-mact="unpin">${
-                autoPos(t) ? '自動の位置に戻す' : 'このピンを外す'
+                gridIdx?.find(t) ? '自動の位置に戻す' : 'このピンを外す'
               }</button>`
             : ''
         }
@@ -707,12 +599,8 @@ function renderPanel(): void {
   if (c) {
     setHtml(panel, `
       <div class="map-card">
-        <div class="map-card-head">
-          ${showRoute() && posOf(c) && !isDone(itemsOf(c.id)) ? '<button type="button" class="btn small" data-mact="route-here">ここから順番を計算</button>' : ''}
-          <span class="spacer"></span>
-          <button type="button" class="map-card-close" data-mact="close-card">✕ 閉じる</button>
-        </div>
         ${renderCircle(c)}
+        ${nextButtonHtml(c)}
       </div>`);
     panel.querySelectorAll<HTMLInputElement>('input[data-indeterminate]').forEach((el) => (el.indeterminate = true));
     return;
@@ -729,13 +617,37 @@ function renderPanel(): void {
         state.circles.length === 0
           ? 'この日のサークルがまだありません。'
           : unplaced
-            ? gridIdx
-              ? `ピンをタップするとサークルの詳細が出ます。会場データに配置番号が無いサークルが${unplaced}件あります(ブロック名の違いなら「会場図」→「ブロック名を変更」、または「ピンを置く」から手で置けます)。`
-              : `ピンをタップするとサークルの詳細が出ます。位置が決まっていないサークルが${unplaced}件あります(「ピンを置く」か、「会場図」→「島を編集」から)。`
+            ? `ピンをタップするとサークルの詳細が出ます。会場データに配置番号が無いサークルが${unplaced}件あります(ブロック名の違いなら右上の「⋯」→「会場図」→「ブロック名を変更」、または「ピンを置く」から手で置けます)。`
             : 'ピンをタップするとサークルの詳細が出ます。'
       }</p>`
     : '',
   );
+}
+
+/**
+ * 次に行くサークル: 動線を表示していればその「次」、無ければ回る順番(配置順)で、
+ * このサークルの後のまだ買っていないサークル(地図に位置があるもの)
+ */
+function nextCircleAfter(id: string): CircleRec | null {
+  if (showRoute() && routeData?.rr.next && routeData.rr.next !== id) {
+    return state.circles.find((c) => c.id === routeData!.rr.next) ?? null;
+  }
+  const list = [...state.circles].sort((a, b) => a.order - b.order).filter((c) => c.id === id || (posOf(c) && !isDone(itemsOf(c.id))));
+  const i = list.findIndex((c) => c.id === id);
+  return [...list.slice(i + 1), ...list.slice(0, Math.max(0, i))].find((c) => c.id !== id) ?? null;
+}
+
+/** カードの下に、次のサークルへ移るボタンを出す(購入状態を変えたら、そのまま次へ進めるように) */
+function nextButtonHtml(c: CircleRec): string {
+  const next = nextCircleAfter(c.id);
+  return next
+    ? `<button type="button" class="route-next card-next" data-mact="card-next" data-id="${esc(next.id)}">
+        <span class="rn-label">次へ</span>
+        <span class="space">${esc(spaceLabel(next))}</span>
+        <span class="rn-name">${esc(next.name)}</span>
+        <span aria-hidden="true">→</span>
+      </button>`
+    : '<p class="note small card-done">まだ買っていないサークルはありません。</p>';
 }
 
 /** 動線の順番の計算・編集に渡す設定(シートが何枚もある日は、表示中のシートの分だけ) */
@@ -758,13 +670,9 @@ function otherSheetsHtml(): string {
 
 /** 動線を表示しているときの下の欄: 次に行くサークルと、残りの道のり */
 function routePanelHtml(): string {
-  const actions = `
-    <div class="actions">
-      <button type="button" class="btn small" data-mact="route-plan">順番を計算</button>
-      <button type="button" class="btn small" data-mact="route-edit"${state.circles.length ? '' : ' disabled'}>順番を編集</button>
-    </div>`;
+  const actions = ''; // 順番の計算・編集は、上の「順番」から
   if (!routeMeta()) {
-    return `<div class="route-panel"><p class="note">回る順番がまだ決まっていません。「順番を計算」で、通路に沿った道のりが短くなる順番を決めます。</p>${actions}</div>`;
+    return `<div class="route-panel"><p class="note">回る順番がまだ決まっていません。上の「順番」→「順番を計算」で、通路に沿った道のりが短くなる順番を決めます。</p></div>`;
   }
   if (!routeData) return `<div class="route-panel"><p class="note">計算中…</p>${actions}</div>`;
   const { rr } = routeData;
@@ -794,63 +702,6 @@ function routePanelHtml(): string {
     </div>`;
 }
 
-const SIDE_LABEL: Record<Side, string> = {
-  top: '上辺(左→右)',
-  right: '右辺(上→下)',
-  bottom: '下辺(左→右)',
-  left: '左辺(上→下)',
-};
-
-/** 島の入力欄の下の説明(ブロックのサークルのうち、何件の位置が決まったか) */
-function islandNote(isl: IslandRec): string {
-  const inBlock = state.circles.filter((c) => c.block && matchesBlock(isl, c));
-  const located = inBlock.filter((c) => islandIndex().find(c)).length;
-  const head = !isl.block.trim()
-    ? 'ブロック名を入れてください。'
-    : inBlock.length
-      ? `買い物リストの「${esc(isl.block)}」のサークル ${inBlock.length}件のうち ${located}件の位置が決まっています。`
-      : `「${esc(isl.block)}」のサークルは、まだ買い物リストにありません。`;
-  return `${head}番号の位置は地図に表示されます。印刷とずれていたら、島の位置・大きさや番号を直してください。`;
-}
-
-function renderIslandPanel(): void {
-  const isl = dayIslands().find((x) => x.id === selIsland);
-  if (!isl) {
-    setHtml(panel, `
-      <div class="isl-panel">
-        <p class="note">会場図の島を長方形で囲み、各辺に印刷されている番号を入れると、配置番号からピンの位置が自動で決まります。</p>
-        <ol class="steps note">
-          <li>「＋島を追加」→ 地図の上をドラッグして、番号のマスを含めて島を囲む</li>
-          <li>ブロック名(例: 3組、東ア)と、各辺の番号を入れる。上辺・下辺は左から、左辺・右辺は上から順に(「23-26」「22-15」「14,13,36,35」など)</li>
-          <li>同じ形の島は「複製」して動かし、ブロック名だけ変えると速い</li>
-        </ol>
-        <p class="note small">壁沿いの1列などは、番号のある辺だけ入れてください。手で置いたピンは、自動の位置より優先されます。</p>
-      </div>`);
-    return;
-  }
-  setHtml(panel, `
-    <div class="isl-panel">
-      <div class="field-row">
-        <label class="field">ブロック名<input data-isl-field="block" value="${esc(isl.block)}" placeholder="3組 / 東ア" autocomplete="off"></label>
-      </div>
-      <div class="isl-sides">
-        ${SIDES.map(
-          (s) => `
-          <label class="field">${SIDE_LABEL[s]}
-            <input data-isl-field="${s}" value="${esc(isl[s])}" placeholder="例: ${s === 'top' ? '23-26' : s === 'right' ? '27-34' : s === 'bottom' ? '14,13,36,35' : '22-15'}" inputmode="text" autocomplete="off">
-          </label>`,
-        ).join('')}
-      </div>
-      <p class="note small isl-note">${islandNote(isl)}</p>
-      <div class="actions">
-        <button type="button" class="btn small danger" data-mact="isl-del">削除</button>
-        <span class="spacer"></span>
-        <button type="button" class="btn small" data-mact="isl-dup">複製</button>
-        <button type="button" class="btn small" data-mact="isl-unsel">選択を外す</button>
-      </div>
-    </div>`);
-}
-
 // ---------------------------------------------------------------- 拡大・移動
 
 function fitScale(): number {
@@ -859,15 +710,43 @@ function fitScale(): number {
   return Math.min(w / imgW, h / imgH);
 }
 
-function fit(): void {
+/**
+ * 会場図を画面に合わせる。all: 全体が入る / w: 横幅いっぱい / h: 縦幅いっぱい。
+ * はみ出す向きは、今見ている場所(画面の中央)をなるべく保つ
+ */
+function fit(axis: FitAxis = 'all'): void {
   if (!imgW) return;
-  const s = fitScale();
-  vp = { s, tx: (wrap.clientWidth - imgW * s) / 2, ty: (wrap.clientHeight - imgH * s) / 2, fitted: true };
+  const W = wrap.clientWidth || 1;
+  const H = wrap.clientHeight || 1;
+  const s = axis === 'w' ? W / imgW : axis === 'h' ? H / imgH : Math.min(W / imgW, H / imgH);
+  const cx = clamp01((W / 2 - vp.tx) / (imgW * vp.s) || 0.5);
+  const cy = clamp01((H / 2 - vp.ty) / (imgH * vp.s) || 0.5);
+  const place = (view: number, size: number, c: number): number =>
+    size <= view ? (view - size) / 2 : Math.min(0, Math.max(view - size, view / 2 - c * size));
+  vp = { s, tx: place(W, imgW * s, cx), ty: place(H, imgH * s, cy), fitted: true, axis };
+}
+
+/** 「横幅/縦幅」ボタンで次に合わせる向き: 横幅に合っていれば縦幅、それ以外は横幅 */
+function nextFitAxis(): 'w' | 'h' {
+  const sw = (wrap.clientWidth || 1) / imgW;
+  return Math.abs(vp.s - sw) <= sw * 0.01 ? 'h' : 'w';
+}
+
+/** ボタンの表示を、押したときに合わせる向きにする */
+function updateFitButton(): void {
+  const btn = root?.querySelector<HTMLElement>('[data-mact=fit]');
+  if (!btn || !imgW) return;
+  const axis = nextFitAxis();
+  const label = axis === 'w' ? '横幅' : '縦幅';
+  if (btn.dataset.axis === axis) return;
+  btn.dataset.axis = axis;
+  btn.setAttribute('aria-label', `${label}に合わせる`);
+  btn.innerHTML = `<span class="fit-ico" aria-hidden="true">${axis === 'w' ? '↔' : '↕'}</span><small>${label}</small>`;
 }
 
 function clampViewport(): void {
-  const fs = fitScale();
-  vp.s = Math.min(Math.max(vp.s, fs * 0.5), Math.max(3, fs * 2));
+  const [lo, hi] = scaleRange();
+  vp.s = Math.min(Math.max(vp.s, lo), hi);
   // 画像が画面の外へ行き過ぎないように(端が最低 60px は見える)
   const w = wrap.clientWidth;
   const h = wrap.clientHeight;
@@ -876,14 +755,22 @@ function clampViewport(): void {
   vp.ty = Math.min(Math.max(vp.ty, m - imgH * vp.s), h - m);
 }
 
+/** 拡大率の下限・上限(スライダーの両端) */
+function scaleRange(): [number, number] {
+  const fs = fitScale();
+  return [fs * 0.5, Math.max(3, fs * 2)];
+}
+
 function apply(): void {
   if (!imgW) return;
   clampViewport();
+  const [lo, hi] = scaleRange();
+  if (!sliding) zoomSlider.value = String(Math.round((Math.log(vp.s / lo) / Math.log(hi / lo)) * 1000));
   layer.style.transform = `translate(${vp.tx}px, ${vp.ty}px) scale(${vp.s})`;
   routeSvg.setAttribute('transform', `matrix(${vp.s} 0 0 ${vp.s} ${vp.tx} ${vp.ty})`);
   routeSvg.querySelector('.leg-start')?.setAttribute('r', String(7 / vp.s)); // 印の大きさは画面上で一定
-  positionIslands();
   positionPins();
+  updateFitButton();
 }
 
 function zoomAt(px: number, py: number, k: number): void {
@@ -917,16 +804,13 @@ const clamp01 = (n: number): number => Math.min(1, Math.max(0, n));
 // ---------------------------------------------------------------- 指・マウスの操作
 
 type Gesture = {
-  kind: 'pan' | 'pinch' | 'pin' | 'isl-move' | 'isl-resize' | 'isl-draw';
+  kind: 'pan' | 'pinch' | 'pin';
   sx: number;
   sy: number;
   lx: number;
   ly: number;
   moved: boolean;
   pinId?: string;
-  islId?: string;
-  handle?: string;
-  orig?: IslandRec; // 島を動かし始めたときの形
   dist?: number;
 };
 
@@ -935,7 +819,6 @@ function setupGestures(): void {
   let g: Gesture | null = null;
   let pending: { x: number; y: number } | null = null;
   let lastTap = { t: 0, x: 0, y: 0 };
-  let drawEl: HTMLElement | null = null;
 
   const local = (e: PointerEvent | WheelEvent): { x: number; y: number } => {
     const r = wrap.getBoundingClientRect();
@@ -960,23 +843,11 @@ function setupGestures(): void {
       const t = e.target as HTMLElement;
       const base = { sx: p.x, sy: p.y, lx: p.x, ly: p.y, moved: false };
       pending = null;
-      if (mode === 'island') {
-        const handle = t.closest<HTMLElement>('[data-handle]')?.dataset.handle;
-        const islId = t.closest<HTMLElement>('[data-isl]')?.dataset.isl;
-        const orig = dayIslands().find((x) => x.id === islId);
-        if (drawArmed) g = { ...base, kind: 'isl-draw' };
-        else if (handle && orig) g = { ...base, kind: 'isl-resize', islId, handle, orig: { ...orig } };
-        else if (orig) g = { ...base, kind: 'isl-move', islId, orig: { ...orig } };
-        else g = { ...base, kind: 'pan' };
-        return;
-      }
       const pinId = t.closest<HTMLElement>('[data-pin]')?.dataset.pin;
       const movable = pinId && mode === 'place' && !fixedByGrid(state.circles.find((c) => c.id === pinId));
       g = { ...base, kind: movable ? 'pin' : 'pan', pinId };
     } else if (pts.size === 2 && g) {
-      // 2本目の指: 島を描いている途中ならやめて、拡大縮小に切り替える
-      drawEl?.remove();
-      drawEl = null;
+      // 2本目の指: 拡大縮小に切り替える
       const t = twoPoints();
       g = { ...g, kind: 'pinch', moved: true, lx: t.mx, ly: t.my, dist: t.dist };
     }
@@ -1004,22 +875,6 @@ function setupGestures(): void {
       pending = toImage(p.x, p.y);
       const el = pinLayer.querySelector<HTMLElement>(`[data-pin="${CSS.escape(g.pinId)}"]`);
       if (el) el.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
-    } else if ((g.kind === 'isl-move' || g.kind === 'isl-resize') && g.orig) {
-      const a = toImage(g.sx, g.sy);
-      const b = toImage(p.x, p.y);
-      updateIslandShape(g.orig, g.kind === 'isl-move' ? 'move' : g.handle!, b.x - a.x, b.y - a.y);
-    } else if (g.kind === 'isl-draw') {
-      if (!drawEl) {
-        drawEl = document.createElement('div');
-        drawEl.className = 'isl drawing';
-        islLayer.appendChild(drawEl);
-      }
-      Object.assign(drawEl.style, {
-        left: `${Math.min(g.sx, p.x)}px`,
-        top: `${Math.min(g.sy, p.y)}px`,
-        width: `${Math.abs(p.x - g.sx)}px`,
-        height: `${Math.abs(p.y - g.sy)}px`,
-      });
     } else {
       vp.tx += p.x - g.lx;
       vp.ty += p.y - g.ly;
@@ -1046,30 +901,7 @@ function setupGestures(): void {
     if (pts.size > 0) return;
     const done = g;
     g = null;
-    if (e.type === 'pointercancel') {
-      drawEl?.remove();
-      drawEl = null;
-      return;
-    }
-    if (done.kind === 'isl-draw') {
-      drawEl?.remove();
-      drawEl = null;
-      if (Math.abs(p.x - done.sx) >= 8 && Math.abs(p.y - done.sy) >= 8) void createIsland(done.sx, done.sy, p.x, p.y);
-      else toast('もう少し大きく囲んでください');
-      return;
-    }
-    if ((done.kind === 'isl-move' || done.kind === 'isl-resize') && done.islId) {
-      const isl = dayIslands().find((x) => x.id === done.islId);
-      if (done.moved && isl) void saveIsland(isl);
-      if (!done.moved) {
-        selIsland = done.islId;
-        renderAll();
-      } else if (selIsland !== done.islId) {
-        selIsland = done.islId;
-        renderAll();
-      }
-      return;
-    }
+    if (e.type === 'pointercancel') return;
     if (done.kind === 'pin' && done.moved && done.pinId && pending) {
       const id = done.pinId;
       target = id;
@@ -1099,14 +931,6 @@ function setupGestures(): void {
 }
 
 function onTap(x: number, y: number, pinId: string | undefined, last: { t: number; x: number; y: number }): void {
-  if (mode === 'island') {
-    // 何もないところをタップ: 選択を外す
-    if (selIsland) {
-      selIsland = null;
-      renderAll();
-    }
-    return;
-  }
   if (mode === 'place') {
     // 置こうとしているサークルにまだピンが無いときは、他のピンの上でもそこに置く
     // (ピンが混み合っていても置けるように)。置き済みなら、タップしたピンに対象を切り替える
@@ -1161,81 +985,6 @@ function nextUnplaced(after: string): string | null {
   return rest.find((c) => !posOf(c))?.id ?? null;
 }
 
-// ---------------------------------------------------------------- 島の編集
-
-/** 島を動かす・大きさを変える(画面の見た目だけ更新。保存は指を離したとき) */
-function updateIslandShape(orig: IslandRec, how: string, dx: number, dy: number): void {
-  let { x, y, w, h } = orig;
-  const min = 0.004;
-  if (how === 'move') {
-    x = Math.min(Math.max(0, x + dx), 1 - w);
-    y = Math.min(Math.max(0, y + dy), 1 - h);
-  } else {
-    if (how.includes('w')) {
-      const nx = Math.min(Math.max(0, x + dx), x + w - min);
-      w += x - nx;
-      x = nx;
-    }
-    if (how.includes('e')) w = Math.min(Math.max(min, w + dx), 1 - x);
-    if (how.includes('n')) {
-      const ny = Math.min(Math.max(0, y + dy), y + h - min);
-      h += y - ny;
-      y = ny;
-    }
-    if (how.includes('s')) h = Math.min(Math.max(min, h + dy), 1 - y);
-  }
-  replaceIsland({ ...orig, x, y, w, h });
-  renderIslands();
-  renderPins();
-}
-
-/** 保存前の島をメモリ上で差し替える(入力中・ドラッグ中の見た目用) */
-function replaceIsland(isl: IslandRec): void {
-  state.islands = state.islands.map((x) => (x.id === isl.id ? isl : x));
-}
-
-async function createIsland(x1: number, y1: number, x2: number, y2: number): Promise<void> {
-  const ev = state.eventId;
-  if (!ev || !state.dayId) return;
-  const a = toImage(Math.min(x1, x2), Math.min(y1, y2));
-  const b = toImage(Math.max(x1, x2), Math.max(y1, y2));
-  const x = clamp01(a.x);
-  const y = clamp01(a.y);
-  // 直前に編集していた島のブロック名を引き継ぐ(同じブロックの島を続けて描くことが多いので)
-  const prev = dayIslands().find((i) => i.id === selIsland) ?? dayIslands().at(-1);
-  const isl: IslandRec = {
-    id: uid(),
-    eventId: ev,
-    dayId: state.dayId,
-    block: prev?.block ?? '',
-    x,
-    y,
-    w: Math.max(0.004, clamp01(b.x) - x),
-    h: Math.max(0.004, clamp01(b.y) - y),
-    top: '',
-    right: '',
-    bottom: '',
-    left: '',
-  };
-  await saveIsland(isl);
-  drawArmed = false;
-  selIsland = isl.id;
-  renderAll();
-  panel.querySelector<HTMLInputElement>(isl.block ? '[data-isl-field=top]' : '[data-isl-field=block]')?.focus({ preventScroll: true });
-}
-
-function onInput(e: Event): void {
-  const el = e.target as HTMLInputElement;
-  const field = el.dataset.islField as keyof IslandRec | undefined;
-  if (!field || !selIsland) return;
-  const isl = dayIslands().find((x) => x.id === selIsland);
-  if (!isl) return;
-  // 入力中は見た目だけ更新(パネルは作り直さないので、入力欄のフォーカスはそのまま)
-  replaceIsland({ ...isl, [field]: el.value });
-  renderIslands();
-  renderPins();
-}
-
 // ---------------------------------------------------------------- ボタン
 
 function onClick(e: Event): void {
@@ -1251,7 +1000,7 @@ function onClick(e: Event): void {
       zoomAt(w, h, 1 / 1.6);
       break;
     case 'fit':
-      fit();
+      fit(nextFitAxis());
       apply();
       break;
     case 'place-start':
@@ -1272,12 +1021,30 @@ function onClick(e: Event): void {
     case 'unpin':
       if (target) void setCirclePos(target, null);
       break;
-    case 'close-card':
-      selected = null;
-      renderAll();
+    case 'card-next':
+      if (el.dataset.id) {
+        selected = el.dataset.id;
+        renderAll();
+        focusCircle(selected);
+      }
       break;
-    case 'map-menu':
-      openMapMenu();
+    case 'route-menu':
+      openActionMenu(
+        el,
+        [
+          { value: 'plan', label: '順番を計算' },
+          { value: 'edit', label: '順番を編集', disabled: !state.circles.length },
+        ],
+        (v) => {
+          // 順番を決めたら線と番号が見えるように、動線をオンにする
+          if (!routeOn) {
+            setRouteOn(true);
+            renderAll();
+          }
+          if (v === 'plan') openRoutePlanDialog(routeMap(), () => planInput(routeMap()), routeOpts());
+          if (v === 'edit') openRouteEditDialog(state.circles.filter(onThisSheet), (c) => (posOf(c) ? '' : '地図に位置なし'), routeOpts());
+        },
+      );
       break;
     case 'grid-use':
       void openGridPicker();
@@ -1286,12 +1053,6 @@ function onClick(e: Event): void {
       if (el.dataset.id) switchSheet(el.dataset.id);
       break;
     // ---- 動線 ----
-    case 'route-plan':
-      openRoutePlanDialog(routeMap(), () => planInput(routeMap()), routeOpts());
-      break;
-    case 'route-edit':
-      openRouteEditDialog(state.circles.filter(onThisSheet), (c) => (posOf(c) ? '' : '地図に位置なし'), routeOpts());
-      break;
     case 'route-next':
       if (routeData?.rr.next) {
         selected = routeData.rr.next;
@@ -1299,64 +1060,7 @@ function onClick(e: Event): void {
         focusCircle(selected);
       }
       break;
-    case 'route-here':
-      if (selected) {
-        const id = selected;
-        void computeRoute(planInput(routeMap()), { kind: 'circle', id }, routeMeta()?.mustFirst ?? true, routeOpts());
-      }
-      break;
-    // ---- 島 ----
-    case 'isl-add':
-      drawArmed = true;
-      selIsland = null;
-      renderAll();
-      break;
-    case 'isl-cancel':
-      drawArmed = false;
-      renderAll();
-      break;
-    case 'isl-done':
-      mode = 'view';
-      drawArmed = false;
-      selIsland = null;
-      renderAll();
-      break;
-    case 'isl-unsel':
-      selIsland = null;
-      renderAll();
-      break;
-    case 'isl-dup':
-      void duplicateIsland();
-      break;
-    case 'isl-del': {
-      const isl = dayIslands().find((x) => x.id === selIsland);
-      if (isl && confirm(`島「${isl.block || '(ブロック名なし)'}」を削除しますか?`)) {
-        void deleteIsland(isl.id).then(() => {
-          selIsland = null;
-          renderAll();
-        });
-      }
-      break;
-    }
   }
-}
-
-/** 選択中の島を複製して、右隣に置く(同じ形の島を続けて作るとき用) */
-async function duplicateIsland(): Promise<void> {
-  const isl = dayIslands().find((x) => x.id === selIsland);
-  if (!isl) return;
-  const gap = isl.w * 0.6;
-  const fitsRight = isl.x + isl.w * 2 + gap <= 1;
-  const copy: IslandRec = {
-    ...isl,
-    id: uid(),
-    x: fitsRight ? isl.x + isl.w + gap : Math.max(0, isl.x - isl.w - gap),
-  };
-  await saveIsland(copy);
-  selIsland = copy.id;
-  renderAll();
-  toast('複製しました。ドラッグで位置を合わせ、ブロック名を変えてください');
-  panel.querySelector<HTMLInputElement>('[data-isl-field=block]')?.select();
 }
 
 function onChange(e: Event): void {
@@ -1366,38 +1070,16 @@ function onChange(e: Event): void {
     setRouteOn(el.checked);
     renderAll();
   }
-  if (el.dataset.mact === 'file') void loadFile(el);
-  if (el.dataset.islField && selIsland) {
-    // 入力を確定したら保存(パネルは作り直さない)
-    const isl = dayIslands().find((x) => x.id === selIsland);
-    if (isl) {
-      void saveIsland(isl);
-      const note = panel.querySelector<HTMLElement>('.isl-note');
-      if (note) note.innerHTML = islandNote(isl);
-    }
-  }
 }
 
-async function loadFile(input: HTMLInputElement): Promise<void> {
-  const file = input.files?.[0];
-  input.value = '';
-  if (!file || !state.dayId) return;
-  if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
-    toast('PDFは読み込めません。画像(PNG・JPEG)にしてから選んでください');
-    return;
-  }
-  try {
-    const resized = await saveMap(state.dayId, file);
-    viewports.delete(state.dayId);
-    closeDialog();
-    toast(resized ? '会場図を保存しました(大きい画像だったため縮小しました)' : '会場図を保存しました');
-  } catch (err) {
-    toast(err instanceof Error ? err.message : String(err));
-  }
-}
-
-function openMapMenu(): void {
-  const n = dayIslands().length;
+/**
+ * 右上の「⋯」メニューの「会場図」の中身(会場データのシート)。
+ * マップをまだ開いていない日でも使えるよう、先にその日の会場図を読み込む。
+ * close: メニューを閉じる / reopen: 「会場図」を開いたままメニューを開き直す(並べ替えの後など)
+ */
+export async function mapMenuPart(ctx: { close: () => void; reopen: () => void }): Promise<{ html: string; bind: (el: HTMLElement) => void }> {
+  if (!root) build();
+  await loadMapIfNeeded();
   const grid = gridRec;
   const res = gridRes;
   const sheetList = multi()
@@ -1433,92 +1115,49 @@ function openMapMenu(): void {
         <button type="button" class="btn wide" data-act="g-rename">ブロック名を変更</button>
         <button type="button" class="btn wide" data-act="g-export">CSVで書き出す(Excelで編集)</button>
         <button type="button" class="btn danger wide" data-act="g-remove">${multi() ? 'このシートを外す' : 'この日の会場データを外す'}</button>
-        <p class="note small">${
-          multi()
-            ? 'このシートに手で置いたピンは、最初のシートに移ります。'
-            : hasImage
-              ? '外すと、会場図の画像の表示に戻ります。'
-              : '外しても、手で置いたピンはそのまま残ります。'
-        }</p>
+        <p class="note small">${multi() ? 'このシートに手で置いたピンは、最初のシートに移ります。' : '外しても、手で置いたピンはそのまま残ります。'}</p>
       </section>`
       : `
       <section class="data-sec">
         <h3>会場データ(マス目)</h3>
         <button type="button" class="btn primary wide" data-act="g-use">会場データ(マス目)を使う</button>
-        <p class="note small">配置番号からピンの位置が自動で決まります。使っている間は、画像の代わりにマス目を表示します。ホールごとに何枚も持てます。</p>
+        <p class="note small">配置番号からピンの位置が自動で決まります。ホールごとに何枚も持てます。</p>
       </section>`;
-  const imageSec = grid
-    ? ''
-    : `
-      <section class="data-sec">
-        <h3>会場図の画像</h3>
-        ${
-          imgW
-            ? `<button type="button" class="btn wide" data-act="islands">島を編集する(ピンの自動配置)${n ? `・${n}個` : ''}</button>
-        <p class="note small" style="margin-bottom:12px">島を囲んで番号を入れておくと、サークルの配置番号からピンが自動で置かれます。</p>`
-            : ''
-        }
-        <label class="btn wide file-btn">${imgW ? '画像を差し替える' : '画像を選ぶ'}
-          <input type="file" accept="image/*" data-mact="file" hidden>
-        </label>
-        ${imgW ? '<p class="note small">差し替えても、ピンや島は画像に対する割合で保存しているので、同じ配置図なら位置はほぼそのまま使えます。</p>' : ''}
-        ${imgW ? '<button type="button" class="btn danger wide" data-act="delete">会場図の画像を削除</button>' : ''}
-      </section>`;
-  openDialog(
-    `
-    <div class="sheet">
-      <h2>会場図</h2>
-      ${gridSec}
-      ${imageSec}
-      <div class="actions">
-        <span class="spacer"></span>
-        <button type="button" class="btn" data-act="close">閉じる</button>
-      </div>
-    </div>`,
-    (dlg) => {
-      dlg.querySelector('[data-mact=file]')?.addEventListener('change', (e) => void loadFile(e.target as HTMLInputElement));
-      dlg.querySelector('[data-act=g-color]')?.addEventListener('change', (e) => {
-        setGridColor((e.target as HTMLInputElement).checked);
-        void loadMapIfNeeded();
-      });
-      dlg.querySelector('.sheet')!.addEventListener('click', async (e) => {
-        const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
-        if (act === 'close') closeDialog();
-        if (act === 'islands') {
-          closeDialog();
-          mode = 'island';
-          selected = null;
-          target = null;
-          renderAll();
-        }
-        if (act === 'delete' && state.dayId && confirm('この日の会場図の画像を削除しますか?(ピンと島の位置は残ります)')) {
-          await deleteMap(state.dayId);
-          closeDialog();
-        }
-        if (act === 'g-use' || act === 'g-change') void openGridPicker();
-        if (act === 'g-rename' && grid) void openBlockRename(grid);
-        if (act === 'g-export' && grid) exportGridCsv(grid);
-        if (act === 'g-remove' && grid && confirm(multi() ? `シート「${grid.name || '(名前なし)'}」を外しますか?` : 'この日の会場データを外しますか?')) {
-          await deleteGrid(grid.id);
-          closeDialog();
-        }
-        const sid = (e.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id;
-        if (act === 's-show' && sid) {
-          closeDialog();
-          switchSheet(sid);
-        }
-        if ((act === 's-up' || act === 's-down') && sid && state.dayId) {
-          const ids = sheets.map((v) => v.rec.id);
-          const i = ids.indexOf(sid);
-          const j = act === 's-up' ? i - 1 : i + 1;
-          if (i < 0 || j < 0 || j >= ids.length) return;
-          [ids[i], ids[j]] = [ids[j], ids[i]];
-          await reorderGrids(state.dayId, ids);
-          await loadMapIfNeeded();
-          closeDialog();
-          openMapMenu();
-        }
-      });
-    },
-  );
+  /** マップ画面へ移る(リストから開いたとき) */
+  const toMap = (): void => {
+    if (state.view !== 'map') setView('map');
+  };
+  const bind = (el: HTMLElement): void => {
+    el.querySelector('[data-act=g-color]')?.addEventListener('change', (e) => {
+      setGridColor((e.target as HTMLInputElement).checked);
+      void loadMapIfNeeded();
+    });
+    el.addEventListener('click', async (e) => {
+      const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
+      if (act === 'g-use' || act === 'g-change') void openGridPicker();
+      if (act === 'g-rename' && grid) void openBlockRename(grid);
+      if (act === 'g-export' && grid) exportGridCsv(grid);
+      if (act === 'g-remove' && grid && confirm(multi() ? `シート「${grid.name || '(名前なし)'}」を外しますか?` : 'この日の会場データを外しますか?')) {
+        await deleteGrid(grid.id);
+        ctx.close();
+      }
+      const sid = (e.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id;
+      if (act === 's-show' && sid) {
+        ctx.close();
+        switchSheet(sid);
+        toMap();
+      }
+      if ((act === 's-up' || act === 's-down') && sid && state.dayId) {
+        const ids = sheets.map((v) => v.rec.id);
+        const i = ids.indexOf(sid);
+        const j = act === 's-up' ? i - 1 : i + 1;
+        if (i < 0 || j < 0 || j >= ids.length) return;
+        [ids[i], ids[j]] = [ids[j], ids[i]];
+        await reorderGrids(state.dayId, ids);
+        await loadMapIfNeeded();
+        ctx.reopen();
+      }
+    });
+  };
+  return { html: gridSec, bind };
 }

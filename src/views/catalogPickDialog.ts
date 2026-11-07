@@ -72,7 +72,7 @@ function renderRow(e: CatalogRec): string {
         <div class="pick-sub">
           ${e.penName ? `<span>${esc(e.penName)}</span>` : ''}
           ${e.tags ? `<span class="tag">${esc(e.tags)}</span>` : ''}
-          ${e.xHandle ? `<a href="${esc(xUrl(e.xHandle))}" target="_blank" rel="noopener noreferrer" class="x-link small">@${esc(e.xHandle)} ↗</a>` : ''}
+          ${e.xHandle ? `<a href="${esc(xUrl(e.xHandle))}" target="_blank" rel="noopener noreferrer" class="x-link small">@${esc(e.xHandle)}</a>` : ''}
         </div>
       </div>
       ${added ? '<span class="added">追加済み</span>' : `<button type="button" class="btn small" data-act="add" data-id="${esc(e.id)}">追加</button>`}

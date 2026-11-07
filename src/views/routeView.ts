@@ -45,8 +45,8 @@ export function mergeOrder(partIds: string[], opts: RouteOpts = {}): string[] {
   return all.map((c) => (part.has(c.id) ? queue.shift()! : c.id));
 }
 
-/** 計算して保存する(ダイアログを使わず、「ここから計算」などから直接呼ぶ) */
-export async function computeRoute(input: PlanInput, start: RouteStart, mustFirst: boolean, opts: RouteOpts = {}): Promise<void> {
+/** 計算して保存する */
+async function computeRoute(input: PlanInput, start: RouteStart, mustFirst: boolean, opts: RouteOpts = {}): Promise<void> {
   const plan = await planOrder(input, start, mustFirst);
   await saveRouteOrder(mergeOrder(plan.order, opts), { start: startKey(start), mustFirst, updatedAt: Date.now() });
   const n = plan.result.order.length;
@@ -62,7 +62,7 @@ export async function computeRoute(input: PlanInput, start: RouteStart, mustFirs
 export function openRoutePlanDialog(map: RouteMap, input: () => PlanInput, opts: RouteOpts = {}): void {
   const meta = currentDay()?.route;
   const cur = parseStartKey(meta?.start);
-  const curKey = cur.kind === 'circle' ? 'auto' : startKey(cur); // 「ここから」は1回限りなので、選び直すときは自動に戻す
+  const curKey = startKey(cur);
   const todo = input().circles.filter((c) => !isDone(itemsOf(c.id))).length;
   openDialog(
     `
@@ -81,7 +81,6 @@ export function openRoutePlanDialog(map: RouteMap, input: () => PlanInput, opts:
       </label>
       ${map.starts.length ? '' : '<p class="note small">会場データの「*入口」などの目印があると、そこをスタート地点に選べます。</p>'}
       <label class="check-line"><input type="checkbox" name="mustFirst"${meta?.mustFirst === false ? '' : ' checked'}>必須を先に回る(できればは、そのあと)</label>
-      ${map.kind === 'image' ? '<p class="note small">会場データ(マス目)が無い日は、島をよけた近道で距離を測ります(通路の形までは分かりません)。</p>' : ''}
       <div class="actions">
         <button type="button" class="btn" data-act="close">やめる</button>
         <span class="spacer"></span>

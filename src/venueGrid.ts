@@ -16,7 +16,7 @@
 // Excel は「+」「-」「=」「@」で始まるセルを式とみなすため、記号はそれ以外を使っている。
 
 import { normalizeForSearch } from './catalog.js';
-import { circleNumbers } from './islands.js';
+import { circleNumbers } from './parseSpace.js';
 import { parseCsv } from './csv.js';
 import { parseSpace } from './parseSpace.js';
 import type { CircleRec } from './types.js';

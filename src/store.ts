@@ -2,10 +2,10 @@
 // 変更のたびに IndexedDB へ即保存し、購読している画面を再描画する。
 
 import { makeBackup, remapIds } from './backup.js';
-import type { Backup, BackupMap } from './backup.js';
-import { getAll, getOne, write } from './db.js';
-import { blobToDataUrl, dataUrlToBlob, prepareMapImage } from './imageTools.js';
-import type { CatalogInfo, CatalogRec, CircleRec, DayRec, EventRec, GridRec, IslandRec, RouteMeta, ItemRec, ItemStatus, MapRec } from './types.js';
+import type { Backup } from './backup.js';
+import { mergeCatalog } from './catalog.js';
+import { getAll, write } from './db.js';
+import type { CatalogInfo, CatalogRec, CircleRec, DayRec, EventRec, GridRec, RouteMeta, ItemRec, ItemStatus } from './types.js';
 import { uid } from './util.js';
 import type { VenueGrid } from './venueGrid.js';
 
@@ -20,7 +20,6 @@ export interface State {
   circles: CircleRec[]; // 選択中の日のサークル
   eventItems: ItemRec[]; // 選択中イベントの全日程の頒布物(予算計算用)
   catalog: CatalogRec[]; // 選択中イベントのカタログ(全サークル一覧)
-  islands: IslandRec[]; // 選択中イベントの島(会場図の上の長方形と番号)
   eventId: string | null;
   dayId: string | null;
   filter: Filter;
@@ -35,7 +34,6 @@ export const state: State = {
   circles: [],
   eventItems: [],
   catalog: [],
-  islands: [],
   eventId: null,
   dayId: null,
   filter: 'all',
@@ -121,7 +119,6 @@ async function loadEvent(eventId: string | null, preferDayId: string | null): Pr
   const itemsByDay = await Promise.all(state.days.map((d) => getAll<ItemRec>('items', 'dayId', d.id)));
   state.eventItems = itemsByDay.flat();
   state.catalog = eventId ? await getAll<CatalogRec>('catalog', 'eventId', eventId) : [];
-  state.islands = eventId ? await getAll<IslandRec>('islands', 'eventId', eventId) : [];
   const dayId = state.days.some((d) => d.id === preferDayId) ? preferDayId : state.days[0]?.id ?? null;
   await loadDay(dayId);
 }
@@ -175,7 +172,6 @@ export async function saveEvent(ev: EventRec, days: DayRec[]): Promise<void> {
   const del = await cascadeForDays(removed);
   const removedIds = new Set(removed.map((d) => d.id));
   const catalogDel = (await getAll<CatalogRec>('catalog', 'eventId', ev.id)).filter((c) => removedIds.has(c.dayId));
-  const islandDel = (await getAll<IslandRec>('islands', 'eventId', ev.id)).filter((x) => removedIds.has(x.dayId));
   const sheetDel = (await getAll<GridRec>('sheets', 'eventId', ev.id)).filter((x) => removedIds.has(x.dayId));
   await write({
     put: { events: [ev], days },
@@ -183,9 +179,7 @@ export async function saveEvent(ev: EventRec, days: DayRec[]): Promise<void> {
       days: removed.map((d) => d.id),
       ...del,
       catalog: catalogDel.map((c) => c.id),
-      maps: removed.map((d) => d.id),
       sheets: sheetDel.map((x) => x.id),
-      islands: islandDel.map((x) => x.id),
     },
   });
   state.events = [ev, ...state.events.filter((e) => e.id !== ev.id)].sort((a, b) => b.createdAt - a.createdAt);
@@ -197,7 +191,6 @@ export async function deleteEvent(id: string): Promise<void> {
   const days = await getAll<DayRec>('days', 'eventId', id);
   const del = await cascadeForDays(days);
   const catalog = await getAll<CatalogRec>('catalog', 'eventId', id);
-  const islands = await getAll<IslandRec>('islands', 'eventId', id);
   const sheets = await getAll<GridRec>('sheets', 'eventId', id);
   await write({
     del: {
@@ -205,9 +198,7 @@ export async function deleteEvent(id: string): Promise<void> {
       days: days.map((d) => d.id),
       ...del,
       catalog: catalog.map((c) => c.id),
-      maps: days.map((d) => d.id),
       sheets: sheets.map((x) => x.id),
-      islands: islands.map((x) => x.id),
     },
   });
   state.events = state.events.filter((e) => e.id !== id);
@@ -222,7 +213,7 @@ async function cascadeForDays(days: DayRec[]): Promise<{ circles: string[]; item
 }
 
 // ---- 書き出し・読み込み ----
-async function collect(eventIds: string[], withMaps = false): Promise<Backup> {
+async function collect(eventIds: string[]): Promise<Backup> {
   const ids = new Set(eventIds);
   const events = (await getAll<EventRec>('events')).filter((e) => ids.has(e.id));
   const days = (await Promise.all(events.map((e) => getAll<DayRec>('days', 'eventId', e.id)))).flat();
@@ -230,33 +221,13 @@ async function collect(eventIds: string[], withMaps = false): Promise<Backup> {
   const items = (await Promise.all(days.map((d) => getAll<ItemRec>('items', 'dayId', d.id)))).flat();
   const catalog = (await Promise.all(events.map((e) => getAll<CatalogRec>('catalog', 'eventId', e.id)))).flat();
   const backup = makeBackup(events, days, circles, items, catalog);
-  backup.islands = (await Promise.all(events.map((e) => getAll<IslandRec>('islands', 'eventId', e.id)))).flat();
   backup.grids = (await Promise.all(events.map((e) => getAll<GridRec>('sheets', 'eventId', e.id)))).flat();
-  if (withMaps) {
-    const maps = (await Promise.all(events.map((e) => getAll<MapRec>('maps', 'eventId', e.id)))).flat();
-    backup.maps = await Promise.all(
-      maps.map(async (m): Promise<BackupMap> => ({
-        dayId: m.dayId,
-        eventId: m.eventId,
-        name: m.name,
-        width: m.width,
-        height: m.height,
-        dataUrl: await blobToDataUrl(m.blob),
-      })),
-    );
-  }
   return backup;
 }
 
-/** 指定したイベント(省略時は全イベント)を書き出し用にまとめる。会場図の画像は任意で同梱 */
-export async function exportData(eventIds?: string[], withMaps = false): Promise<Backup> {
-  return collect(eventIds ?? state.events.map((e) => e.id), withMaps);
-}
-
-/** 書き出し対象に会場図があるか(同梱の選択肢を出すかどうか) */
-export async function hasMaps(eventIds: string[]): Promise<boolean> {
-  for (const id of eventIds) if ((await getAll<MapRec>('maps', 'eventId', id)).length) return true;
-  return false;
+/** 指定したイベント(省略時は全イベント)を書き出し用にまとめる */
+export async function exportData(eventIds?: string[]): Promise<Backup> {
+  return collect(eventIds ?? state.events.map((e) => e.id));
 }
 
 export type ImportMode = 'replace' | 'copy';
@@ -269,27 +240,8 @@ export type ImportMode = 'replace' | 'copy';
 export async function importData(b: Backup, mode: ImportMode): Promise<void> {
   const data = mode === 'copy' ? remapIds(b, uid) : b;
   const existing = await collect(data.events.map((e) => e.id));
-  const maps: MapRec[] = data.maps
-    ? await Promise.all(
-        data.maps.map(async (m) => ({
-          dayId: m.dayId,
-          eventId: m.eventId,
-          blob: await dataUrlToBlob(m.dataUrl),
-          width: m.width,
-          height: m.height,
-          name: m.name,
-          updatedAt: Date.now(),
-        })),
-      )
-    : [];
-  const oldIslands = data.islands
-    ? (await Promise.all(data.events.map((e) => getAll<IslandRec>('islands', 'eventId', e.id)))).flat().map((x) => x.id)
-    : [];
-  const oldGrids = data.grids
+    const oldGrids = data.grids
     ? (await Promise.all(data.events.map((e) => getAll<GridRec>('sheets', 'eventId', e.id)))).flat().map((g) => g.id)
-    : [];
-  const oldMaps = data.maps
-    ? (await Promise.all(data.events.map((e) => getAll<MapRec>('maps', 'eventId', e.id)))).flat().map((m) => m.dayId)
     : [];
   // カタログを含まない古いファイルなら、端末側のカタログはそのまま残す
   const keepCatalog = data.catalog === undefined;
@@ -306,9 +258,7 @@ export async function importData(b: Backup, mode: ImportMode): Promise<void> {
       circles: existing.circles.map((c) => c.id),
       items: existing.items.map((i) => i.id),
       catalog: keepCatalog ? [] : (existing.catalog ?? []).map((c) => c.id),
-      maps: oldMaps,
       sheets: oldGrids,
-      islands: oldIslands,
     },
     put: {
       events,
@@ -316,9 +266,7 @@ export async function importData(b: Backup, mode: ImportMode): Promise<void> {
       circles: data.circles,
       items: data.items,
       catalog: data.catalog ?? [],
-      maps,
       sheets: data.grids ?? [],
-      islands: data.islands ?? [],
     },
   });
   state.events = (await getAll<EventRec>('events')).sort((a, b2) => b2.createdAt - a.createdAt);
@@ -330,20 +278,39 @@ export async function importData(b: Backup, mode: ImportMode): Promise<void> {
 
 // ---- カタログ(全サークル一覧) ----
 /**
- * カタログを保存する。指定した開催日の分は、いったん消してから入れ替える
- * (一覧が更新されたら取り込み直す使い方)。
+ * カタログを保存する。
+ * replace: 指定した開催日の分は、いったん消してから入れ替える(一覧が更新されたら取り込み直す使い方)。
+ * add: 今の一覧に足す。日・配置番号・サークル名が同じものは上書き(何回かに分けて取り込む使い方)。
  */
-export async function saveCatalog(entries: CatalogRec[], dayIds: string[], source: string): Promise<void> {
+export async function saveCatalog(
+  entries: CatalogRec[],
+  dayIds: string[],
+  source: string,
+  mode: 'replace' | 'add' = 'replace',
+): Promise<{ added: number; updated: number }> {
   const ev = currentEvent();
-  if (!ev) return;
-  const target = new Set(dayIds);
-  const old = (await getAll<CatalogRec>('catalog', 'eventId', ev.id)).filter((c) => target.has(c.dayId));
-  const info: CatalogInfo = { importedAt: Date.now(), source };
+  if (!ev) return { added: 0, updated: 0 };
+  const all = await getAll<CatalogRec>('catalog', 'eventId', ev.id);
+  let del: string[] = [];
+  let put = entries;
+  let added = entries.length;
+  let updated = 0;
+  if (mode === 'replace') {
+    const target = new Set(dayIds);
+    del = all.filter((c) => target.has(c.dayId)).map((c) => c.id);
+  } else {
+    ({ put, added, updated } = mergeCatalog(all, entries));
+  }
+  const prev = ev.catalogInfo?.source;
+  const joined = mode === 'add' && prev && prev !== source ? `${prev}、${source}` : source;
+  const info: CatalogInfo = { importedAt: Date.now(), source: joined.length > 200 ? `…${joined.slice(-199)}` : joined };
   const nextEv: EventRec = { ...ev, catalogInfo: info };
-  await write({ del: { catalog: old.map((c) => c.id) }, put: { catalog: entries, events: [nextEv] } });
+  await write({ del: { catalog: del }, put: { catalog: put, events: [nextEv] } });
   state.events = state.events.map((e) => (e.id === ev.id ? nextEv : e));
-  state.catalog = [...state.catalog.filter((c) => !target.has(c.dayId)), ...entries];
+  const gone = new Set([...del, ...put.map((c) => c.id)]);
+  state.catalog = [...state.catalog.filter((c) => !gone.has(c.id)), ...put];
   emit();
+  return { added, updated };
 }
 
 export async function clearCatalog(): Promise<void> {
@@ -358,33 +325,6 @@ export async function clearCatalog(): Promise<void> {
 }
 
 // ---- 会場図とピン ----
-export async function getMap(dayId: string): Promise<MapRec | undefined> {
-  return getOne<MapRec>('maps', dayId);
-}
-
-/** 会場図を登録・差し替える。戻り値: 縮小したかどうか */
-export async function saveMap(dayId: string, file: File): Promise<boolean> {
-  const ev = currentEvent();
-  if (!ev) return false;
-  const img = await prepareMapImage(file);
-  const rec: MapRec = {
-    dayId,
-    eventId: ev.id,
-    blob: img.blob,
-    width: img.width,
-    height: img.height,
-    name: file.name,
-    updatedAt: Date.now(),
-  };
-  await write({ put: { maps: [rec] } });
-  emit();
-  return img.resized;
-}
-
-export async function deleteMap(dayId: string): Promise<void> {
-  await write({ del: { maps: [dayId] } });
-  emit();
-}
 
 // ---- 会場データ(マス目)。1日に何枚も持てる(シート) ----
 /** その日のシート(並び順) */
@@ -497,20 +437,6 @@ export async function setCirclePos(circleId: string, pos: { x: number; y: number
   state.circles = state.circles.map((x) => (x.id === circleId ? next : x));
   emit();
   await write({ put: { circles: [next] } });
-}
-
-// ---- 島(L1) ----
-// 島の編集中は入力欄のフォーカスを保つため、画面全体の描き直し(emit)はしない。
-// マップ画面が自分で描き直す。
-
-export async function saveIsland(isl: IslandRec): Promise<void> {
-  state.islands = [...state.islands.filter((x) => x.id !== isl.id), isl];
-  await write({ put: { islands: [isl] } });
-}
-
-export async function deleteIsland(id: string): Promise<void> {
-  state.islands = state.islands.filter((x) => x.id !== id);
-  await write({ del: { islands: [id] } });
 }
 
 // ---- 動線 ----

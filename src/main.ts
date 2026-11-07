@@ -58,14 +58,11 @@ app.addEventListener('click', (e) => {
     case 'fold-all':
       setFold(foldableIds(), value === 'close');
       break;
-    case 'toggle-view':
-      setView(state.view === 'map' ? 'list' : 'map');
-      break;
     case 'set-view':
       if (value === 'list' || value === 'map') setView(value);
       break;
     case 'open-data':
-      run(openDataDialog());
+      run(openDataDialog({ anchor: el.classList.contains('more-btn') ? el : undefined }));
       break;
     case 'status-menu': {
       const item = state.eventItems.find((i) => i.id === id);

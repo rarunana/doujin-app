@@ -1,7 +1,7 @@
 // バックアップ(JSON)の形式と、読み込み時の検証。
 // 画面やデータベースに依存しない純粋な処理だけを置く。
 
-import type { CatalogRec, CircleRec, DayRec, EventRec, GridRec, IslandRec, ItemRec, ItemStatus, Priority, Venue } from './types.js';
+import type { CatalogRec, CircleRec, DayRec, EventRec, GridRec, ItemRec, ItemStatus, Priority, Venue } from './types.js';
 import { toXHandle } from './util.js';
 
 export const BACKUP_APP = 'doujin-shopping';
@@ -16,18 +16,7 @@ export interface Backup {
   circles: CircleRec[];
   items: ItemRec[];
   catalog?: CatalogRec[]; // 全サークル一覧。古いファイルには無い
-  maps?: BackupMap[]; // 会場図(書き出し時に選んだときだけ)
-  islands?: IslandRec[]; // 島。古いファイルには無い
   grids?: GridRec[]; // 会場データ(マス目)のシート。古いファイルには無い(1日1つだった頃のファイルは id・order が無い)
-}
-
-export interface BackupMap {
-  dayId: string;
-  eventId: string;
-  name: string;
-  width: number;
-  height: number;
-  dataUrl: string; // data:image/...;base64,...
 }
 
 export function makeBackup(
@@ -84,15 +73,10 @@ export function parseBackup(text: string): ParseResult {
     ? raw.catalog.map(toCatalog).filter(notNull).filter((c) => eventIds.has(c.eventId) && dayIds.has(c.dayId))
     : undefined;
   const rawCatalog = Array.isArray(raw.catalog) ? raw.catalog.length : 0;
-  const islands = Array.isArray(raw.islands)
-    ? raw.islands.map(toIsland).filter(notNull).filter((x) => eventIds.has(x.eventId) && dayIds.has(x.dayId))
-    : undefined;
   const grids = Array.isArray(raw.grids)
     ? raw.grids.map(toGrid).filter(notNull).filter((g) => eventIds.has(g.eventId) && dayIds.has(g.dayId))
     : undefined;
-  const maps = Array.isArray(raw.maps)
-    ? raw.maps.map(toMap).filter(notNull).filter((m) => eventIds.has(m.eventId) && dayIds.has(m.dayId))
-    : undefined;
+  // 以前の版の会場図の画像(maps)・島(islands)は、機能を削除したので読み込まない
 
   const kept = events.length + days.length + circles.length + items.length + (catalog?.length ?? 0);
   return {
@@ -106,8 +90,6 @@ export function parseBackup(text: string): ParseResult {
       circles,
       items,
       ...(catalog ? { catalog } : {}),
-      ...(maps && maps.length ? { maps } : {}),
-      ...(islands ? { islands } : {}),
       ...(grids ? { grids } : {}),
     },
     dropped: rawCount + rawCatalog - kept,
@@ -129,8 +111,6 @@ export function remapIds(b: Backup, newId: () => string, nameSuffix = '(コピ�
     circles: b.circles.map((c) => ({ ...c, id: id(c.id), dayId: id(c.dayId), ...(c.sheet ? { sheet: id(c.sheet) } : {}) })),
     items: b.items.map((i) => ({ ...i, id: id(i.id), circleId: id(i.circleId), dayId: id(i.dayId) })),
     ...(b.catalog ? { catalog: b.catalog.map((c) => ({ ...c, id: id(c.id), eventId: id(c.eventId), dayId: id(c.dayId) })) } : {}),
-    ...(b.maps ? { maps: b.maps.map((m) => ({ ...m, eventId: id(m.eventId), dayId: id(m.dayId) })) } : {}),
-    ...(b.islands ? { islands: b.islands.map((x) => ({ ...x, id: id(x.id), eventId: id(x.eventId), dayId: id(x.dayId) })) } : {}),
     ...(b.grids ? { grids: b.grids.map((g) => ({ ...g, id: id(g.id), eventId: id(g.eventId), dayId: id(g.dayId) })) } : {}),
   };
 }
@@ -176,25 +156,6 @@ function toEvent(v: unknown): EventRec | null {
   };
 }
 
-function toIsland(v: unknown): IslandRec | null {
-  if (!isObj(v) || !str(v.id) || !str(v.eventId) || !str(v.dayId)) return null;
-  const frac = (n: unknown, d: number): number => Math.min(1, Math.max(0, num(n, d)));
-  return {
-    id: str(v.id),
-    eventId: str(v.eventId),
-    dayId: str(v.dayId),
-    block: str(v.block),
-    x: frac(v.x, 0),
-    y: frac(v.y, 0),
-    w: Math.max(0.001, frac(v.w, 0.05)),
-    h: Math.max(0.001, frac(v.h, 0.05)),
-    top: str(v.top),
-    right: str(v.right),
-    bottom: str(v.bottom),
-    left: str(v.left),
-  };
-}
-
 function toGrid(v: unknown): GridRec | null {
   if (!isObj(v) || !str(v.dayId) || !str(v.eventId) || !Array.isArray(v.tokens)) return null;
   const tokens = v.tokens.filter(Array.isArray).map((row: unknown[]) => row.map(str));
@@ -210,18 +171,6 @@ function toGrid(v: unknown): GridRec | null {
   };
   if (str(v.hall)) g.hall = str(v.hall);
   return g;
-}
-
-function toMap(v: unknown): BackupMap | null {
-  if (!isObj(v) || !str(v.dayId) || !str(v.eventId) || !/^data:image\/[a-z+.-]+;base64,/i.test(str(v.dataUrl))) return null;
-  return {
-    dayId: str(v.dayId),
-    eventId: str(v.eventId),
-    name: str(v.name),
-    width: nonNeg(v.width, 1) || 1,
-    height: nonNeg(v.height, 1) || 1,
-    dataUrl: str(v.dataUrl),
-  };
 }
 
 function toCatalog(v: unknown): CatalogRec | null {

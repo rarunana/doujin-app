@@ -1,6 +1,7 @@
-// 頒布物の状態を選ぶメニュー。
-// 標準のリストボックスは iPhone で選択肢の色を付けられないため、独自に作る。
-// 選択肢の並びと色はいつも同じ(売り切れ=赤、見送り=黄)で、今の状態に ✓ を付けるだけ。
+// ボタンの横に出る小さなメニュー。
+// ・頒布物の状態を選ぶメニュー(標準のリストボックスは iPhone で選択肢の色を付けられないため、独自に作る。
+//   選択肢の並びと色はいつも同じ(売り切れ=赤、見送り=黄)で、今の状態に ✓ を付けるだけ)
+// ・マップの「順番」メニュー(計算・編集)
 
 import type { ItemStatus } from '../types.js';
 import { STATUS_LABEL } from '../types.js';
@@ -10,7 +11,8 @@ const MENU_WIDTH = 168;
 
 let closeCurrent: (() => void) | null = null;
 
-export function openStatusMenu(anchor: HTMLElement, current: ItemStatus, onPick: (s: ItemStatus) => void): void {
+/** ボタンの横にメニューを出す。選んだ項目(data-pick の値)を onPick に渡す。外をタップすると閉じる */
+function openMenu(anchor: HTMLElement, itemsHtml: string, onPick: (value: string) => void): void {
   closeCurrent?.();
 
   const layer = document.createElement('div');
@@ -18,12 +20,7 @@ export function openStatusMenu(anchor: HTMLElement, current: ItemStatus, onPick:
   const menu = document.createElement('div');
   menu.className = 'menu';
   menu.setAttribute('role', 'menu');
-  menu.innerHTML = ORDER.map(
-    (s) => `
-      <button type="button" role="menuitemradio" class="menu-item m-${s}" data-status="${s}" aria-checked="${s === current}">
-        <span class="m-check" aria-hidden="true">${s === current ? '✓' : ''}</span>${STATUS_LABEL[s]}
-      </button>`,
-  ).join('');
+  menu.innerHTML = itemsHtml;
   layer.appendChild(menu);
   document.body.appendChild(layer);
 
@@ -49,13 +46,42 @@ export function openStatusMenu(anchor: HTMLElement, current: ItemStatus, onPick:
   closeCurrent = close;
 
   layer.addEventListener('click', (e) => {
-    const item = (e.target as HTMLElement).closest<HTMLElement>('[data-status]');
-    const picked = item?.dataset.status as ItemStatus | undefined;
+    const item = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-pick]');
+    if (item?.disabled) return;
     close();
-    if (picked && picked !== current) onPick(picked);
+    if (item) onPick(item.dataset.pick!);
   });
   window.addEventListener('scroll', close, true);
   window.addEventListener('resize', close);
   document.addEventListener('keydown', onKey);
-  menu.querySelector<HTMLElement>('[aria-checked=true]')?.focus({ preventScroll: true });
+  menu.querySelector<HTMLElement>('[aria-checked=true], [data-pick]:not(:disabled)')?.focus({ preventScroll: true });
+}
+
+export function openStatusMenu(anchor: HTMLElement, current: ItemStatus, onPick: (s: ItemStatus) => void): void {
+  openMenu(
+    anchor,
+    ORDER.map(
+      (s) => `
+      <button type="button" role="menuitemradio" class="menu-item m-${s}" data-pick="${s}" aria-checked="${s === current}">
+        <span class="m-check" aria-hidden="true">${s === current ? '✓' : ''}</span>${STATUS_LABEL[s]}
+      </button>`,
+    ).join(''),
+    (v) => {
+      if (v !== current) onPick(v as ItemStatus);
+    },
+  );
+}
+
+/** 項目を並べただけのメニュー(label は HTML として入れるので、呼ぶ側でエスケープする) */
+export function openActionMenu(anchor: HTMLElement, items: { value: string; label: string; disabled?: boolean }[], onPick: (value: string) => void): void {
+  openMenu(
+    anchor,
+    items
+      .map(
+        (it) =>
+          `<button type="button" role="menuitem" class="menu-item" data-pick="${it.value}"${it.disabled ? ' disabled' : ''}><span class="m-check" aria-hidden="true"></span>${it.label}</button>`,
+      )
+      .join(''),
+    onPick,
+  );
 }

@@ -1,10 +1,9 @@
-// 会場(マス目の会場データ、または画像 + 島)から、動線の計算に使う「通れるマス」の地図を作る。
+// 会場データ(マス目)から、動線の計算に使う「通れるマス」の地図を作る。
 
-import type { IslandRec } from '../types.js';
 import type { ResolvedGrid } from '../venueGrid.js';
 
 export interface RouteMap {
-  kind: 'grid' | 'image';
+  kind: 'grid';
   cols: number;
   rows: number;
   passable: Uint8Array;
@@ -97,23 +96,3 @@ export function routeMapFromGrid(res: ResolvedGrid): RouteMap {
   return makeMap('grid', cols, rows, passable, starts);
 }
 
-/**
- * 会場図の画像から。画像を細かいマス(長い辺が約120マス)に分け、島の長方形を通れない場所にする。
- * 島が無ければ全部通れる(= ほぼ直線の距離)
- */
-export function routeMapFromImage(width: number, height: number, islands: IslandRec[]): RouteMap {
-  const size = Math.max(width, height) / 120;
-  const cols = Math.max(1, Math.ceil(width / size));
-  const rows = Math.max(1, Math.ceil(height / size));
-  const passable = new Uint8Array(cols * rows).fill(1);
-  for (const isl of islands) {
-    const c0 = Math.floor(isl.x * cols);
-    const c1 = Math.ceil((isl.x + isl.w) * cols) - 1;
-    const r0 = Math.floor(isl.y * rows);
-    const r1 = Math.ceil((isl.y + isl.h) * rows) - 1;
-    for (let r = Math.max(0, r0); r <= Math.min(rows - 1, r1); r++) {
-      for (let c = Math.max(0, c0); c <= Math.min(cols - 1, c1); c++) passable[r * cols + c] = 0;
-    }
-  }
-  return makeMap('image', cols, rows, passable, []);
-}

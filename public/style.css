@@ -22,8 +22,8 @@
   --warn: #a75a00;
   --danger: #cf2a2a;
   --link: #1a5fd0;
-  --pin: #d6156a;         /* マップのピン(会場データのスペースの色と重ならない色) */
-  --route: #1f6feb;       /* 動線 */
+  --pin: #123f8f;         /* マップのピン(濃い青。枠は黒) */
+  --route: #e0407a;       /* 動線(ピンの青と見分けやすいピンク) */
   --shadow: 0 4px 14px rgba(20, 24, 33, .14);
   --radius: 14px;
   --tabbar-h: 60px;
@@ -79,11 +79,12 @@ button { cursor: pointer; }
   padding: 0 28px 0 10px; font-size: 14px; font-weight: 600; color: var(--text);
   text-overflow: ellipsis;
 }
-.data-btn {
-  flex: 0 0 auto; margin-left: auto; min-height: 36px; padding: 0 12px; border-radius: 999px;
-  border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font-size: 14px; font-weight: 600;
+.more-btn {
+  flex: 0 0 auto; margin-left: auto; width: 40px; height: 40px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center;
+  border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text);
 }
-.data-btn:active { background: var(--surface-3); }
+.more-btn:active { background: var(--surface-3); }
 
 /* ---- 合計 ---- */
 .summary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 12px 16px 4px; }
@@ -136,7 +137,6 @@ button { cursor: pointer; }
 .badge { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); white-space: nowrap; background: var(--surface); }
 .badge.must { border-color: var(--warn); color: var(--warn); background: #fff6e5; font-weight: 700; }
 .c-name { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
-.c-fold-sum { font-size: 12px; color: var(--muted); }
 /* 右側: 金額・編集・X(見出しの開閉とは別の当たり判定) */
 .c-side {
   flex: 0 0 auto; max-width: 46%;
@@ -147,9 +147,9 @@ button { cursor: pointer; }
 .c-total { font-weight: 700; font-variant-numeric: tabular-nums; padding-top: 2px; }
 .edit-btn {
   width: 36px; height: 36px; flex: 0 0 auto; border: 0; border-radius: 8px;
-  background: none; color: var(--text); display: grid; place-items: center;
+  background: none; color: #1a8a4a; display: grid; place-items: center; /* 鉛筆だけ緑 */
 }
-.edit-btn:active { background: var(--surface-3); }
+.edit-btn:active { background: rgba(26, 138, 74, .12); }
 .x-link {
   display: inline-flex; align-items: center; min-height: 30px; max-width: 100%; padding: 0 6px;
   border-radius: 8px; font-size: 13px; color: var(--link); text-decoration: none;
@@ -363,7 +363,6 @@ dialog::backdrop { background: rgba(20, 24, 33, .45); }
 
 /* ---- マップ ---- */
 [hidden] { display: none !important; }
-.view-btn { color: var(--text); }
 #app.is-map { padding-bottom: 0; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
 .map-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* 上部の操作: スマホの幅(390px)に4つ並ぶように詰める */
@@ -418,17 +417,29 @@ dialog::backdrop { background: rgba(20, 24, 33, .45); }
 .map-layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
 .map-img { display: block; max-width: none; pointer-events: none; -webkit-user-drag: none; }
 .pin-layer { position: absolute; inset: 0; pointer-events: none; }
-/* ピン: どのブロックの上でも同じ色(会場データのスペースの色と重ならない濃い赤紫)。
-   必須は塗りつぶし、できれば白地に赤紫の枠。買い終わりは灰色 */
+/* ピン: 丸(回る順番の番号。順番が無いときは小さな丸)。黒い実線の枠。必須は濃い青、できれば白地に濃い青の文字、買い終わりは灰色。
+   拡大しているときだけ、丸の上に枠なしの小さな文字で配置(例: 2組20)を出す */
 .pin {
   position: absolute; left: 0; top: 0; pointer-events: auto;
-  min-width: 28px; height: 26px; padding: 0 7px; border-radius: 13px;
-  border: 2px solid #fff; background: var(--pin); color: #fff;
-  font-size: 12px; font-weight: 800; line-height: 22px; white-space: nowrap; font-variant-numeric: tabular-nums;
-  box-shadow: 0 2px 6px rgba(20, 24, 33, .45);
+  padding: 0; border: 0; background: none; border-radius: 50%;
+  display: grid; place-items: center;
 }
-.pin.want { background: #fff; color: var(--pin); border-color: var(--pin); }
-.pin.done { background: #7d8391; color: #fff; border-color: #fff; }
+.pl-dot {
+  min-width: 22px; height: 22px; padding: 0 4px; border-radius: 11px;
+  border: 1.5px solid #000; background: var(--pin); color: #fff;
+  font-size: 11.5px; font-weight: 800; line-height: 19px; text-align: center; font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1.5px #fff, 0 1px 3px rgba(20, 24, 33, .4);
+}
+.pin:not(.numbered) .pl-dot { min-width: 14px; width: 14px; height: 14px; padding: 0; }
+.pin.want .pl-dot { background: #fff; color: var(--pin); }
+.pin.done .pl-dot { background: #8a909c; color: #fff; }
+.pl-label {
+  position: absolute; left: 50%; bottom: calc(100% + 1px); transform: translateX(-50%);
+  font-size: 10.5px; font-weight: 800; color: var(--pin); white-space: nowrap; font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; pointer-events: none;
+}
+.pin.done .pl-label { color: #6b717d; }
+.pin-layer.compact .pl-label { display: none; }
 .pin.selected, .pin.target { outline: 3px solid var(--route); outline-offset: 2px; z-index: 2; }
 .pin.target { animation: pin-pulse 1s ease-in-out infinite; }
 @keyframes pin-pulse { 50% { outline-color: transparent; } }
@@ -451,11 +462,6 @@ dialog::backdrop { background: rgba(20, 24, 33, .45); }
 .map-hint { margin: 0; padding: 10px 16px; font-size: 13px; color: var(--muted); }
 .map-card { position: relative; padding: 10px 12px; }
 .map-card .circle { border: 1px solid var(--line-strong); box-shadow: none; }
-.map-card-head { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin: -4px 0 6px; }
-.map-card-close {
-  min-height: 36px; padding: 0 14px; border-radius: 999px;
-  border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font-size: 14px; font-weight: 600;
-}
 .place-panel { padding: 10px 12px; }
 .place-panel .note { margin-bottom: 8px; }
 .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; }
@@ -468,47 +474,9 @@ dialog::backdrop { background: rgba(20, 24, 33, .45); }
 .chip .space { font-size: 13px; }
 .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip-ok { color: var(--ok); font-weight: 700; }
-.pin .pl-short { display: none; }
-.pin-layer.compact .pin .pl-full { display: none; }
-.pin-layer.compact .pin .pl-short { display: inline; }
-.pin-layer.compact .pin { min-width: 24px; height: 22px; padding: 0 4px; line-height: 18px; font-size: 11px; }
 
-/* ---- 島の編集 ---- */
-.isl-layer { position: absolute; inset: 0; pointer-events: none; }
-.isl {
-  position: absolute; pointer-events: auto; box-sizing: border-box;
-  border: 2px solid var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); border-radius: 2px;
-}
-.isl.selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); z-index: 1; }
-.isl.drawing { border-style: dashed; pointer-events: none; }
-.isl-label {
-  position: absolute; left: 0; bottom: 100%; margin-bottom: 2px; padding: 0 4px; border-radius: 4px;
-  background: var(--link); color: #fff; font-size: 11px; font-weight: 700; white-space: nowrap; pointer-events: none;
-}
-.isl.selected .isl-label { background: var(--accent); color: var(--accent-ink); }
-.isl-handle {
-  position: absolute; width: 22px; height: 22px; margin: -11px; border-radius: 50%;
-  background: var(--accent); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(20, 24, 33, .45); touch-action: none;
-}
-.h-nw { left: 0; top: 0; cursor: nwse-resize; }
-.h-ne { right: 0; top: 0; cursor: nesw-resize; }
-.h-sw { left: 0; bottom: 0; cursor: nesw-resize; }
-.h-se { right: 0; bottom: 0; cursor: nwse-resize; }
-.isl-num {
-  position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2;
-  padding: 0 2px; border-radius: 3px; background: rgba(22, 24, 29, .85); color: #fff;
-  font-size: 10px; line-height: 13px; font-variant-numeric: tabular-nums;
-}
-.mode-island .pin-layer, .mode-island .pin { pointer-events: none; }
-.mode-island .pin { opacity: .75; }
-.pin.auto { border-style: dashed; }
+/* 「ピンを置く」の上の案内 */
 .map-count.strong { color: var(--text); font-size: 13px; white-space: normal; }
-.isl-panel { padding: 10px 12px; }
-.isl-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
-.isl-panel .field { margin-bottom: 8px; }
-/* 島の編集中は下の欄の高さを固定する(説明⇔入力欄の切り替えで地図が動かないように) */
-.mode-island .map-panel { height: min(300px, 45%); max-height: none; }
-.isl-layer.tiny .isl-num { width: 5px; height: 5px; padding: 0; border-radius: 50%; font-size: 0; background: var(--accent); box-shadow: 0 0 0 1px #fff; }
 
 /* ---- 会場データ(マス目) ---- */
 .data-sec .btn.wide + .btn.wide { margin-top: 8px; }
@@ -542,28 +510,20 @@ dialog::backdrop { background: rgba(20, 24, 33, .45); }
 }
 .route-layer .leg.next { stroke-width: 5; stroke-opacity: .95; stroke-dasharray: none; }
 .route-layer .leg-start { fill: var(--route); stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; }
-.pin .pl-num {
-  display: inline-block; min-width: 16px; height: 16px; margin-right: 4px; padding: 0 3px; border-radius: 8px;
-  background: #fff; color: var(--pin); font-size: 10.5px; font-weight: 800; line-height: 16px; text-align: center; vertical-align: 1px;
-}
-.pin.want .pl-num { background: var(--pin); color: #fff; }
-.pin-layer.compact .pin.numbered .pl-num { margin-right: 0; }
-.pin-layer.compact .pin.numbered { padding: 0 2px; }
-.pin.done .pl-num { background: #fff; color: #7d8391; }
 .pin.next { outline: 3px solid var(--route); outline-offset: 2px; z-index: 3; animation: pin-pulse 1.2s ease-in-out infinite; }
 .route-panel { padding: 10px 12px; }
 .route-panel .note { margin: 6px 2px; }
 .route-panel .actions { display: flex; gap: 8px; margin-top: 4px; }
 .route-others { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
-.route-others .btn { border-color: var(--route); color: var(--route); background: #eaf1fd; }
+.route-others .btn { border-color: var(--route); color: var(--route); background: #fdeef3; }
 .route-next {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 50px; padding: 6px 12px;
-  border-radius: 12px; border: 2px solid var(--route); background: #eaf1fd;
+  border-radius: 12px; border: 2px solid var(--route); background: #fdeef3;
   color: var(--text); text-align: left; font-size: 16px;
 }
-.route-next:active { background: #d5e4fb; }
+.route-next:active { background: #fadbe6; }
 .route-next .rn-label { font-size: 13px; font-weight: 700; color: var(--route); }
-.route-next .rn-num { min-width: 26px; height: 26px; border-radius: 13px; background: var(--pin); border: 2px solid #fff; color: #fff; font-weight: 700; font-size: 13px; line-height: 22px; text-align: center; padding: 0 5px; box-shadow: 0 0 0 1px var(--pin); }
+.route-next .rn-num { min-width: 26px; height: 26px; border-radius: 13px; background: var(--pin); border: 1.5px solid #000; color: #fff; font-weight: 800; font-size: 13px; line-height: 23px; text-align: center; padding: 0 5px; box-shadow: 0 0 0 1.5px #fff; }
 .route-next .rn-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
 .re-sheet { display: flex; flex-direction: column; max-height: 92vh; }
 .re-list {
@@ -576,7 +536,7 @@ dialog::backdrop { background: rgba(20, 24, 33, .45); }
 }
 .re-card.must { border-left: 5px solid var(--warn); }
 .re-card.done { opacity: .55; }
-.re-card.dragging { position: relative; z-index: 2; background: #f5f8ff; border-color: var(--route); box-shadow: 0 10px 24px rgba(20, 24, 33, .25); }
+.re-card.dragging { position: relative; z-index: 2; background: #fff7fa; border-color: var(--route); box-shadow: 0 10px 24px rgba(20, 24, 33, .25); }
 .re-card.moved { animation: re-flash 1.4s ease-out; }
 @keyframes re-flash { 0%, 35% { border-color: var(--route); box-shadow: 0 0 0 3px var(--route); } 100% { box-shadow: 0 0 0 0 transparent; } }
 .re-num {
@@ -634,3 +594,74 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--link); outline-off
 .tab:active { background: var(--surface-3); }
 /* マップ表示では、タブは画面の縦の並びの一番下に置く(会場図の高さをその分だけ減らす) */
 #app.is-map .tabbar { position: static; flex: 0 0 auto; width: 100%; }
+
+/* ---- 「⋯」から開く小窓(データ)。ボタンの右上の角に小窓の右上の角を重ね、同じ場所に ✕ を出す ---- */
+dialog.pop {
+  inset: var(--pop-top, 8px) var(--pop-right, 8px) auto auto; margin: 0;
+  width: min(380px, calc(100vw - 16px)); max-height: calc(100dvh - var(--pop-top, 8px) - 12px);
+  border-radius: 16px; overflow-y: auto; overscroll-behavior: contain;
+  box-shadow: 0 0 0 1px var(--line-strong), 0 14px 36px rgba(20, 24, 33, .28);
+  transform-origin: top right; animation: pop-in .14s ease-out;
+}
+dialog.pop::backdrop { background: rgba(20, 24, 33, .25); }
+@keyframes pop-in { from { opacity: 0; transform: scale(.96); } }
+.data-menu { position: relative; }
+dialog.pop .data-menu { padding: 0 12px 12px; }
+.dm-head { display: flex; align-items: center; min-height: 44px; }
+.dm-head h2 { margin: 0; font-size: 17px; }
+.dm-close {
+  margin-left: auto; width: 40px; height: 40px; border-radius: 50%; padding: 0;
+  border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font-size: 18px; font-weight: 700;
+}
+.dm-close:active { background: var(--surface-3); }
+/* 小窓では ✕ を「⋯」とぴったり同じ位置・大きさに置く */
+dialog.pop .dm-head {
+  position: sticky; top: 0; z-index: 2; margin: 0 -12px; padding: 0 calc(var(--pop-btn, 40px) + 8px) 0 12px;
+  min-height: calc(var(--pop-btn, 40px) + 4px); background: var(--surface);
+}
+dialog.pop .dm-close { position: absolute; top: 0; right: 0; width: var(--pop-btn, 40px); height: var(--pop-btn, 40px); }
+.data-menu .summary { padding: 6px 0 12px; }
+.dm-sec { border-top: 1px solid var(--line); }
+.dm-sec > summary {
+  list-style: none; display: flex; align-items: center; min-height: 50px; padding: 0 4px;
+  font-size: 16px; font-weight: 700; cursor: pointer;
+}
+.dm-sec > summary::-webkit-details-marker { display: none; }
+.dm-sec > summary:active { background: var(--surface-2); }
+.dm-chev {
+  margin-left: auto; width: 9px; height: 9px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg) translateY(-3px); transition: transform .15s;
+}
+.dm-sec[open] > summary .dm-chev { transform: rotate(-135deg) translate(-2px, -2px); }
+.dm-sec[open] > summary { color: var(--accent); }
+.dm-body { padding: 0 2px 12px; }
+.dm-body > .data-sec:first-child { border-top: 0; padding-top: 0; }
+
+/* サークルのカード: まとめてチェックが無いカードにも同じ幅の空きを置き、名前の位置をそろえる */
+/* チェックの四角は、下の頒布物のチェックと同じ横位置にそろえる */
+.check-all, .check-all.ph { width: 44px; padding-left: 17px; flex: 0 0 44px; }
+.check-all input[type=checkbox] { width: 22px; height: 22px; }
+.chev.ph { visibility: hidden; } /* 開閉できないカードにも同じ幅の空きを置く */
+/* サークル左のチェック欄: 水色にして、サークル情報との境界を点線で区切る */
+.check-all, .check-all.ph { align-self: stretch; background: #c3e4f5; border-right: 2px dashed #5aa9d6; }
+
+/* マップの「横幅/縦幅」ボタン(押すとその向きに合わせる) */
+.map-ctl .fit-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; line-height: 1; }
+.fit-btn .fit-ico { font-size: 18px; }
+.fit-btn small { font-size: 10px; font-weight: 700; margin-top: 2px; }
+
+/* 拡大率のスライダー(マップの下)。指を左右に動かして拡大・縮小 */
+.map-zoom {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 6px 14px;
+  background: var(--surface); border-top: 1px solid var(--line); font-weight: 700; color: var(--muted);
+}
+.map-zoom input[type=range] { flex: 1; height: 32px; accent-color: var(--pin); }
+/* サークルのカードの「次へ」(買い終わったとき) */
+.map-card .card-next { margin-top: 8px; }
+.map-card .card-done { margin: 8px 2px 0; }
+
+/* サークル一覧の取り込み: 追加する/置き換える */
+.import-mode { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 8px 12px; margin: 10px 0 0; display: grid; gap: 6px; }
+.import-mode legend { font-size: 13px; font-weight: 700; padding: 0 4px; }
+.import-mode label { display: flex; align-items: center; gap: 6px; font-size: 14px; flex-wrap: wrap; }
+.import-mode small { color: var(--muted, #777); }

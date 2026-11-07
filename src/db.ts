@@ -7,9 +7,10 @@ const DB_NAME = 'doujin-shopping';
 // 4: 島(会場図の上の長方形と番号の並び)を追加
 // 5: 会場データ(マス目)を追加(1日に1つ。dayId がキー)
 // 6: 会場データを1日に何枚も持てるように、sheets(id がキー)へ移す。grids は消す
-const DB_VERSION = 6;
+// 7: 会場図の画像(maps)と島(islands)の機能を削除。ストアごと消す
+const DB_VERSION = 7;
 
-export type StoreName = 'events' | 'days' | 'circles' | 'items' | 'catalog' | 'maps' | 'islands' | 'sheets';
+export type StoreName = 'events' | 'days' | 'circles' | 'items' | 'catalog' | 'sheets';
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -31,12 +32,6 @@ function openDb(): Promise<IDBDatabase> {
       if (e.oldVersion < 2) {
         db.createObjectStore('catalog', { keyPath: 'id' }).createIndex('eventId', 'eventId');
       }
-      if (e.oldVersion < 3) {
-        db.createObjectStore('maps', { keyPath: 'dayId' }).createIndex('eventId', 'eventId');
-      }
-      if (e.oldVersion < 4) {
-        db.createObjectStore('islands', { keyPath: 'id' }).createIndex('eventId', 'eventId');
-      }
       if (e.oldVersion < 6) {
         const sheets = db.createObjectStore('sheets', { keyPath: 'id' });
         sheets.createIndex('dayId', 'dayId');
@@ -52,6 +47,8 @@ function openDb(): Promise<IDBDatabase> {
           db.deleteObjectStore('grids');
         };
       }
+      // 版3〜6で作った会場図の画像・島のストアを消す
+      for (const name of ['maps', 'islands']) if (db.objectStoreNames.contains(name)) db.deleteObjectStore(name);
     };
     req.onsuccess = () => {
       // 別のタブで新しい版が開かれたら、この接続を閉じて再読み込みを促す
@@ -86,11 +83,6 @@ export async function getAll<T>(store: StoreName, index?: string, key?: IDBValid
   const db = await openDb();
   const os = db.transaction(store).objectStore(store);
   return result(index ? os.index(index).getAll(key) : os.getAll()) as Promise<T[]>;
-}
-
-export async function getOne<T>(store: StoreName, key: IDBValidKey): Promise<T | undefined> {
-  const db = await openDb();
-  return result(db.transaction(store).objectStore(store).get(key)) as Promise<T | undefined>;
 }
 
 /**

@@ -7,13 +7,12 @@ import type { RouteMap } from './build.js';
 import { solveRoute } from './engine.js';
 import type { RouteRequest, RouteResult, RouteTarget } from './types.js';
 
-/** スタート地点: 自動 / 会場データの目印 / サークル(「ここから」) */
-export type RouteStart = { kind: 'auto' } | { kind: 'marker'; key: string } | { kind: 'circle'; id: string };
+/** スタート地点: 自動 / 会場データの目印(以前の「ここから」で保存された 'circle:…' は自動として読む) */
+export type RouteStart = { kind: 'auto' } | { kind: 'marker'; key: string };
 
-export const startKey = (s: RouteStart): string => (s.kind === 'auto' ? 'auto' : s.kind === 'marker' ? s.key : `circle:${s.id}`);
+export const startKey = (s: RouteStart): string => (s.kind === 'auto' ? 'auto' : s.key);
 export function parseStartKey(key: string | undefined): RouteStart {
   if (key?.startsWith('marker:')) return { kind: 'marker', key };
-  if (key?.startsWith('circle:')) return { kind: 'circle', id: key.slice(7) };
   return { kind: 'auto' };
 }
 
@@ -37,11 +36,6 @@ function accessOf(input: PlanInput, c: CircleRec): number[] {
 
 function startCells(input: PlanInput, start: RouteStart): number[] | null {
   if (start.kind === 'marker') return input.map.starts.find((s) => s.key === start.key)?.cells ?? null;
-  if (start.kind === 'circle') {
-    const c = input.circles.find((x) => x.id === start.id);
-    const acc = c ? accessOf(input, c) : [];
-    return acc.length ? acc : null;
-  }
   return null;
 }
 

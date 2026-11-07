@@ -184,6 +184,41 @@ export interface CatalogDiff {
   entry?: CatalogRec; // moved のとき、一覧側のサークル
 }
 
+/** 一覧の1件を見分けるキー(日・配置番号・サークル名)。追加で取り込むとき、同じキーのものは上書きする */
+const entryKey = (e: CatalogRec): string => `${e.dayId}#${spaceKey(e)}#${normalizeForSearch(e.name)}`;
+
+export interface CatalogMerge {
+  put: CatalogRec[]; // 保存するもの(上書きするものは今のIDを引き継ぐ)
+  added: number; // 新しく増えた件数
+  updated: number; // 同じサークルを上書きした件数
+}
+
+/**
+ * 今の一覧に、新しく読み取った分を足す(何回かに分けて取り込む使い方)。
+ * 日・配置番号・サークル名が同じものは新しい内容で上書きし、それ以外は追加する。
+ */
+export function mergeCatalog(current: CatalogRec[], incoming: CatalogRec[]): CatalogMerge {
+  const byKey = new Map(current.map((e) => [entryKey(e), e]));
+  const put: CatalogRec[] = [];
+  const done = new Set<string>();
+  let added = 0;
+  let updated = 0;
+  for (const e of incoming) {
+    const key = entryKey(e);
+    if (done.has(key)) continue;
+    done.add(key);
+    const old = byKey.get(key);
+    if (old) {
+      updated++;
+      put.push({ ...e, id: old.id });
+    } else {
+      added++;
+      put.push(e);
+    }
+  }
+  return { put, added, updated };
+}
+
 /**
  * 買い物リストのサークルを一覧と照らし合わせる(一覧が更新されたときの確認用)。
  * サークル名が一致して配置が違えば「配置が違う」、名前でも配置でも見つからなければ「見つからない」。

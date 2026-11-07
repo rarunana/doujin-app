@@ -128,3 +128,13 @@ export function weekdayOf(isoDate: string): string {
   const d = new Date(`${isoDate}T00:00:00`);
   return Number.isNaN(d.getTime()) ? '' : WEEK[d.getDay()];
 }
+
+/** 配置番号の数字部分を2桁にそろえて取り出す。「03,04」「05a」「12・13」→ ["03","04"] / ["05"] / ["12","13"] */
+export function circleNumbers(number: string): string[] {
+  return number
+    .normalize('NFKC')
+    .split(/[,、・/]/)
+    .map((n) => /^(\d{1,3})/.exec(n.trim())?.[1])
+    .filter((n): n is string => !!n)
+    .map((n) => String(Number(n)).padStart(2, '0'));
+}

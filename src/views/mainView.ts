@@ -5,6 +5,10 @@ import type { CircleRec, ItemRec } from '../types.js';
 import { STATUS_LABEL } from '../types.js';
 import { compareSpace, esc, spaceLabel, totals, xUrl, yen } from '../util.js';
 
+// 右上の「⋯」(メニュー)。文字の … は端末で高さが変わるため図形で描く
+const DOTS =
+  '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.1" fill="currentColor"/><circle cx="12" cy="12" r="2.1" fill="currentColor"/><circle cx="19" cy="12" r="2.1" fill="currentColor"/></svg>';
+
 // 編集ボタンの鉛筆アイコン(文字の ✎ は端末のフォントで見た目が変わるため図形で描く)
 const PENCIL =
   '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>';
@@ -23,7 +27,6 @@ export function renderMain(): string {
   }
   return `
     ${renderHeader(ev.name)}
-    ${renderSummary(ev.budget)}
     ${renderToolbar()}
     <main class="list">${renderList()}</main>
     <button class="fab" data-action="add-circle" aria-label="サークルを追加">＋</button>
@@ -55,7 +58,7 @@ function renderEmpty(): string {
     </div>`;
 }
 
-/** 上部の帯(1段): イベント名・日付・データ。日付は1日だけならそのまま表示、2日以上はリストボックス */
+/** 上部の帯(1段): イベント名・日付・「⋯」(データ)。日付は1日だけならそのまま表示、2日以上はリストボックス */
 function renderHeader(eventName: string): string {
   const day =
     state.days.length <= 1
@@ -71,7 +74,7 @@ function renderHeader(eventName: string): string {
         <span class="ev-name">${esc(eventName)}</span><span class="caret">▾</span>
       </button>
       ${day}
-      <button class="data-btn" data-action="open-data">データ</button>
+      <button class="more-btn" data-action="open-data" aria-label="データ(サークル・会場図・書き出し・読み込み)" aria-haspopup="dialog">${DOTS}</button>
     </header>`;
 }
 
@@ -88,7 +91,8 @@ function formatDate(iso: string): string {
   return `${d.getMonth() + 1}/${d.getDate()}(${'日月火水木金土'[d.getDay()]})`;
 }
 
-function renderSummary(budget: number): string {
+/** 合計(この日・全日程・予算)と、買った点数。右上の「⋯」(データ)の一番上に出す */
+export function renderSummary(budget: number): string {
   const ev = totals(state.eventItems);
   const day = totals(dayItems());
   const pct = day.count ? Math.round((day.boughtCount / day.count) * 100) : 0;
@@ -169,7 +173,7 @@ function visibleCircles(): CircleRec[] {
 function renderList(): string {
   const list = visibleCircles();
   if (state.circles.length === 0) {
-    return `<p class="hint">右下の「＋」からサークルを追加します。<br>まとめて登録するときは右上の「データ」から。</p>`;
+    return `<p class="hint">右下の「＋」からサークルを追加します。<br>まとめて登録するときは右上の「⋯」→「サークル」から。</p>`;
   }
   if (list.length === 0) return `<p class="hint">未購入のサークルはありません。</p>`;
   return list.map(renderCircle).join('');
@@ -190,15 +194,14 @@ export function renderCircle(c: CircleRec): string {
   return `
     <article class="circle${done ? ' done' : ''}${folded ? ' folded' : ''}">
       <div class="c-top">
-        ${showCheckAll ? renderCheckAll(c.id, items) : ''}
+        ${showCheckAll ? renderCheckAll(c.id, items) : '<span class="check-all ph" aria-hidden="true"></span>'}
         <div class="c-head${canFold ? ' foldable' : ''}" ${headAttrs}>
           <div class="c-line1">
-            ${canFold ? '<span class="chev" aria-hidden="true"></span>' : ''}
+            <span class="chev${canFold ? '' : ' ph'}" aria-hidden="true"></span>
             <span class="space">${esc(spaceLabel(c))}</span>
             ${c.priority === 'must' ? '<span class="badge must">必須</span>' : '<span class="badge">できれば</span>'}
           </div>
           <div class="c-name">${esc(c.name || '(名前未設定)')}${c.penName ? ` <span class="c-pen">${esc(c.penName)}</span>` : ''}</div>
-          ${folded && items.length ? `<div class="c-fold-sum">${foldSummary(items)}</div>` : ''}
         </div>
         <div class="c-side">
           <div class="c-side-top">
@@ -208,7 +211,7 @@ export function renderCircle(c: CircleRec): string {
           ${
             c.xHandle
               ? `<a class="x-link" href="${esc(xUrl(c.xHandle))}" target="_blank" rel="noopener noreferrer"
-                   aria-label="Xで @${esc(c.xHandle)} を開く">@${esc(c.xHandle)} ↗</a>`
+                   aria-label="Xで @${esc(c.xHandle)} を開く">@${esc(c.xHandle)}</a>`
               : ''
           }
         </div>
@@ -218,18 +221,10 @@ export function renderCircle(c: CircleRec): string {
     </article>`;
 }
 
-/** 折りたたみ中に見出しへ出す要約(例: 3点・購入済み1・売り切れ1) */
-function foldSummary(items: ItemRec[]): string {
-  const n = (s: ItemRec['status']): number => items.filter((i) => i.status === s).reduce((a, i) => a + i.qty, 0);
-  const all = items.reduce((a, i) => a + i.qty, 0);
-  const parts = [`${all}点`];
-  if (n('bought')) parts.push(`購入済み${n('bought')}`);
-  if (n('soldout')) parts.push(`売り切れ${n('soldout')}`);
-  if (n('skip')) parts.push(`見送り${n('skip')}`);
-  return esc(parts.join('・'));
-}
-
-/** 頒布物が2つ以上あるサークル用の「まとめてチェック」。売り切れ・見送りは対象外 */
+/**
+ * 頒布物が2つ以上あるサークル用の「まとめてチェック」。売り切れ・見送りは対象外。
+ * 無いサークルにも同じ幅の空きを置いて、サークル名などの位置をそろえる
+ */
 function renderCheckAll(circleId: string, items: ItemRec[]): string {
   const target = items.filter((i) => i.status === 'todo' || i.status === 'bought');
   const bought = target.filter((i) => i.status === 'bought').length;

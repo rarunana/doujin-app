@@ -17,21 +17,10 @@ export interface CatalogInfo {
   source: string; // 取り込んだファイル名など
 }
 
-/** 会場図: 開催日ごとに1枚。画像は端末内に保存する(書き出しファイルには任意で同梱) */
-export interface MapRec {
-  dayId: string;
-  eventId: string;
-  blob: Blob;
-  width: number; // 画像の大きさ(px)。ピンの位置は 0〜1 の割合で持つので、画像を差し替えても大きくはずれない
-  height: number;
-  name: string; // 元のファイル名
-  updatedAt: number;
-}
-
 /**
  * 会場データ(マス目)の1枚(シート)。CSV のマスの中身をそのまま持つ(書き方は venueGrid.ts)。
  * 1日に何枚も持てる(コミケの東1〜3・東7・西・南のように、ホールごとに分けるため)。
- * これがある日は、会場図の画像の代わりにマス目を表示し、配置番号からピンの位置を決める。
+ * マップではマス目を表示し、配置番号からピンの位置を決める。
  */
 export interface GridRec {
   id: string;
@@ -42,26 +31,6 @@ export interface GridRec {
   tokens: string[][];
   order: number; // 1日の中のシートの並び
   updatedAt: number;
-}
-
-/**
- * 島(L1): 会場図の上に描いた長方形と、各辺に並ぶスペース番号。
- * 位置・大きさは会場図に対する割合(0〜1)。番号は印刷どおりに入力する
- * (上辺・下辺は左から右、左辺・右辺は上から下。「23-26」「22-15」「14,13,36,35」のように書ける)。
- */
-export interface IslandRec {
-  id: string;
-  eventId: string;
-  dayId: string;
-  block: string; // 例: 3組 / 東ア / ア
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  top: string;
-  right: string;
-  bottom: string;
-  left: string;
 }
 
 /** カタログ: イベントの全サークル一覧の1件。買い物リスト(CircleRec)とは別に持つ */
@@ -90,7 +59,7 @@ export interface DayRec {
 
 /** 動線の設定 */
 export interface RouteMeta {
-  start: string; // スタート地点: 'auto' / 'marker:入口' / 'circle:<id>'
+  start: string; // スタート地点: 'auto' / 'marker:入口'
   mustFirst: boolean; // 必須を先に回る
   updatedAt: number; // 計算した日時
 }
