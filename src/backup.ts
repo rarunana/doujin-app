@@ -170,6 +170,11 @@ function toGrid(v: unknown): GridRec | null {
     updatedAt: num(v.updatedAt, Date.now()),
   };
   if (str(v.hall)) g.hall = str(v.hall);
+  if (isObj(v.colors)) {
+    const colors: Record<string, number> = {};
+    for (const [k, c] of Object.entries(v.colors)) if (k && Number.isInteger(c) && (c as number) >= 0) colors[k] = c as number;
+    if (Object.keys(colors).length) g.colors = colors;
+  }
   return g;
 }
 

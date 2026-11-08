@@ -28,6 +28,7 @@ export interface GridRec {
   eventId: string;
   name: string; // シートの名前(例: 東京流通センター(GSF/SSF基準)、東1〜3ホール)
   hall?: string; // ホール(例: 東)。あれば、ホールの違うサークルはこのシートで探さない
+  colors?: Record<string, number>; // 色分けの指定: ブロック名 → 色の番号(BLOCK_PALETTE)。無いブロックは名前から自動
   tokens: string[][];
   order: number; // 1日の中のシートの並び
   updatedAt: number;

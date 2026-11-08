@@ -223,12 +223,19 @@ button { cursor: pointer; }
 /* ---- ダイアログ(下からせり上がる) ---- */
 dialog {
   width: 100%; max-width: 640px; max-height: 92vh;
+  max-height: 70dvh; /* 画面の7割まで。上の見えている所(背景)をタップするとキャンセル */
   margin: auto auto 0; padding: 0; border: 0;
   border-radius: 20px 20px 0 0; background: var(--surface); color: var(--text);
   box-shadow: 0 -8px 30px rgba(20, 24, 33, .2);
 }
 dialog::backdrop { background: rgba(20, 24, 33, .45); }
 .sheet { padding: 20px 16px calc(20px + var(--safe-b)); }
+/* 下の「キャンセル」「保存」などのボタンは、スクロールしても下に固定 */
+.sheet:has(> .actions:last-child) { padding-bottom: 0; }
+.sheet > .actions:last-child {
+  position: sticky; bottom: 0; z-index: 3; margin: 8px -16px 0; padding: 10px 16px calc(12px + var(--safe-b));
+  background: var(--surface); border-top: 1px solid var(--line);
+}
 .sheet h2 { margin: 0 0 12px; font-size: 18px; }
 .sheet h2 small, .data-sec h3 small { font-size: 13px; font-weight: 600; color: var(--muted); }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; font-size: 13px; color: var(--muted); }
@@ -494,6 +501,9 @@ dialog::backdrop { background: rgba(20, 24, 33, .45); }
 .block-table th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 6px; }
 .block-table td { padding: 4px 6px; border-top: 1px solid var(--line); }
 .block-table td:nth-child(2) { color: var(--muted); width: 3em; }
+.block-table td:nth-child(4) { width: 7.5em; }
+.block-table select { width: 100%; min-height: 36px; padding: 0 4px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--field); color: var(--text); font-size: 16px; }
+.color-range select { min-height: 40px; }
 .block-table input { width: 100%; min-height: 36px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--field); color: var(--text); font-size: 16px; }
 .badge.err { border-color: var(--danger); color: var(--danger); }
 .grid-issues ul { margin: 6px 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
@@ -525,10 +535,10 @@ dialog::backdrop { background: rgba(20, 24, 33, .45); }
 .route-next .rn-label { font-size: 13px; font-weight: 700; color: var(--route); }
 .route-next .rn-num { min-width: 26px; height: 26px; border-radius: 13px; background: var(--pin); border: 1.5px solid #000; color: #fff; font-weight: 800; font-size: 13px; line-height: 23px; text-align: center; padding: 0 5px; box-shadow: 0 0 0 1.5px #fff; }
 .route-next .rn-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
-.re-sheet { display: flex; flex-direction: column; max-height: 92vh; }
+.re-sheet { display: flex; flex-direction: column; max-height: 70dvh; }
 .re-list {
   list-style: none; margin: 8px 0 12px; padding: 2px; display: flex; flex-direction: column; gap: 8px;
-  max-height: 60vh; overflow-y: auto; overscroll-behavior: contain;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
 }
 .re-card {
   display: flex; align-items: center; gap: 10px; padding: 8px 6px 8px 8px;
@@ -644,10 +654,14 @@ dialog.pop .dm-close { position: absolute; top: 0; right: 0; width: var(--pop-bt
 .chev.ph { visibility: hidden; } /* 開閉できないカードにも同じ幅の空きを置く */
 /* サークル左のチェック欄: 水色にして、サークル情報との境界を点線で区切る */
 .check-all, .check-all.ph { align-self: stretch; background: #c3e4f5; border-right: 2px dashed #5aa9d6; }
+/* まとめてチェックは欄の真ん中に。枠は付けず、白い四角(チェックすると緑)だけにする */
+.check-all, .check-all.ph { padding: 0; justify-content: center; }
+.check-all input[type=checkbox] { border: 0; box-shadow: 0 1px 2px rgba(20, 24, 33, .18); }
 
 /* マップの「横幅/縦幅」ボタン(押すとその向きに合わせる) */
 .map-ctl .fit-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; line-height: 1; }
-.fit-btn .fit-ico { font-size: 18px; }
+.fit-btn .fit-ico { font-size: 18px; display: inline-block; font-family: system-ui, sans-serif; }
+.fit-btn .fit-ico.rot { transform: rotate(90deg); }
 .fit-btn small { font-size: 10px; font-weight: 700; margin-top: 2px; }
 
 /* 拡大率のスライダー(マップの下)。指を左右に動かして拡大・縮小 */
@@ -665,3 +679,4 @@ dialog.pop .dm-close { position: absolute; top: 0; right: 0; width: var(--pop-bt
 .import-mode legend { font-size: 13px; font-weight: 700; padding: 0 4px; }
 .import-mode label { display: flex; align-items: center; gap: 6px; font-size: 14px; flex-wrap: wrap; }
 .import-mode small { color: var(--muted, #777); }
+.color-range { flex-wrap: wrap; } .color-range .field { flex: 1 1 30%; }

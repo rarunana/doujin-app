@@ -1,4 +1,4 @@
-// 会場データ(マス目)のダイアログ: 選ぶ・確認して設定する・ブロック名を変更する・CSVで書き出す。
+// 会場データ(マス目)のダイアログ: 選ぶ・確認して設定する・ブロック名と色を変更する・CSVで書き出す。
 // 1日に何枚も持てる(シート)。同じ名前のシートを読み込むと、中身を置き換える。
 
 import { decodeText } from '../csv.js';
@@ -6,6 +6,8 @@ import { allGrids, saveGrids, state, updateGrids } from '../store.js';
 import type { GridRec } from '../types.js';
 import { esc } from '../util.js';
 import {
+  autoBlockColors,
+  BLOCK_PALETTE,
   blockColors,
   buildGridIndex,
   errorCount,
@@ -307,23 +309,39 @@ async function sameGridOthers(rec: GridRec): Promise<GridRec[]> {
 export async function openBlockRename(rec: GridRec): Promise<void> {
   const grid = gridFromTokens(rec.name, rec.tokens, rec.hall);
   const res = resolveGrid(grid);
-  const colors = blockColors(res);
+  const auto = autoBlockColors(res);
+  const manual = { ...(rec.colors ?? {}) };
   const others = await sameGridOthers(rec);
+  const colorOptions = (sel: number | undefined, withAuto = false): string =>
+    (withAuto ? `<option value=""${sel === undefined ? ' selected' : ''}>自動</option>` : '') +
+    BLOCK_PALETTE.map((p, i) => `<option value="${i}"${sel === i ? ' selected' : ''}>${p.name}</option>`).join('');
+  const blockOptions = (sel: number): string =>
+    res.blocks.map((b, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${esc(b.name)}</option>`).join('');
   openDialog(
     `
     <div class="sheet">
-      <h2>ブロック名を変更</h2>
-      <p class="note">買い物リストやカタログの書き方(「3組」「C」「東ア」など)に合わせると、ピンの位置が決まるようになります。</p>
+      <h2>ブロック名・色を変更</h2>
+      <p class="note">買い物リストやカタログの書き方(「3組」「C」「東ア」など)に合わせると、ピンの位置が決まるようになります。色は「組ごとに色分けする」がオンのときの色です。</p>
       <div class="field-row grid-replace">
         <label class="field">置き換える文字<input name="from" placeholder="組" autocomplete="off"></label>
         <label class="field">新しい文字<input name="to" placeholder="(空で削除)" autocomplete="off"></label>
         <button type="button" class="btn small" data-act="replace-all">すべてに適用</button>
       </div>
+      ${
+        res.blocks.length > 1
+          ? `<div class="field-row grid-replace color-range">
+        <label class="field">色をまとめて<select name="rfrom">${blockOptions(0)}</select></label>
+        <label class="field">〜<select name="rto">${blockOptions(res.blocks.length - 1)}</select></label>
+        <label class="field">色<select name="rcolor">${colorOptions(0)}</select></label>
+        <button type="button" class="btn small" data-act="color-range">適用</button>
+      </div>`
+          : ''
+      }
       <table class="block-table">
-        <thead><tr><th>今の名前</th><th>数</th><th>新しい名前</th></tr></thead>
+        <thead><tr><th>今の名前</th><th>数</th><th>新しい名前</th><th>色</th></tr></thead>
         <tbody>${res.blocks
           .map(
-            (b) => `<tr><td><span class="swatch" style="background:${colors.get(b.name)!.fill};border-color:${colors.get(b.name)!.line}"></span>${esc(b.name)}</td><td>${b.count}</td><td><input data-old="${esc(b.name)}" value="${esc(b.name)}" autocomplete="off"></td></tr>`,
+            (b) => `<tr><td><span class="swatch" data-sw="${esc(b.name)}"></span>${esc(b.name)}</td><td>${b.count}</td><td><input data-old="${esc(b.name)}" value="${esc(b.name)}" autocomplete="off"></td><td><select data-color="${esc(b.name)}" aria-label="${esc(b.name)}の色">${colorOptions(manual[b.name], true)}</select></td></tr>`,
           )
           .join('')}</tbody>
       </table>
@@ -341,6 +359,22 @@ export async function openBlockRename(rec: GridRec): Promise<void> {
     (dlg) => {
       const sheet = dlg.querySelector<HTMLElement>('.sheet')!;
       const inputs = (): HTMLInputElement[] => [...sheet.querySelectorAll<HTMLInputElement>('input[data-old]')];
+      const selects = (): HTMLSelectElement[] => [...sheet.querySelectorAll<HTMLSelectElement>('select[data-color]')];
+      const paint = (): void => {
+        for (const sel of selects()) {
+          const name = sel.dataset.color!;
+          const p = BLOCK_PALETTE[sel.value === '' ? auto.get(name)! : Number(sel.value)];
+          const sw = sheet.querySelector<HTMLElement>(`[data-sw="${CSS.escape(name)}"]`);
+          if (sw) {
+            sw.style.background = p.fill;
+            sw.style.borderColor = p.line;
+          }
+        }
+      };
+      paint();
+      sheet.addEventListener('change', (e) => {
+        if ((e.target as HTMLElement).matches('select[data-color]')) paint();
+      });
       sheet.addEventListener('click', async (e) => {
         const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
         if (act === 'close') closeDialog();
@@ -353,27 +387,50 @@ export async function openBlockRename(rec: GridRec): Promise<void> {
           }
           for (const el of inputs()) el.value = el.value.split(from).join(to);
         }
+        if (act === 'color-range') {
+          const a = Number(sheet.querySelector<HTMLSelectElement>('[name=rfrom]')!.value);
+          const b = Number(sheet.querySelector<HTMLSelectElement>('[name=rto]')!.value);
+          const color = sheet.querySelector<HTMLSelectElement>('[name=rcolor]')!.value;
+          const list = selects();
+          for (let i = Math.min(a, b); i <= Math.max(a, b); i++) list[i].value = color;
+          paint();
+          toast(`${Math.abs(b - a) + 1}ブロックを${BLOCK_PALETTE[Number(color)].name}にしました(「変更する」で保存)`);
+        }
         if (act !== 'save') return;
         const renames = new Map<string, string>();
         for (const el of inputs()) {
           const v = el.value.trim();
           if (v && v !== el.dataset.old) renames.set(el.dataset.old!, v);
         }
-        if (!renames.size) {
+        // 色の指定(名前を変えたブロックは新しい名前で持つ)
+        const colors: Record<string, number> = {};
+        for (const sel of selects()) {
+          if (sel.value === '') continue;
+          const name = sel.dataset.color!;
+          colors[renames.get(name) ?? name] = Number(sel.value);
+        }
+        const colorChanged = JSON.stringify(sortKeys(colors)) !== JSON.stringify(sortKeys(rec.colors ?? {}));
+        if (!renames.size && !colorChanged) {
           closeDialog();
           return;
         }
-        const next = renameBlocks(grid, renames);
-        const after = resolveGrid(next);
-        if (errorCount(after) > errorCount(res) && !confirm('同じ名前のブロックができ、番号が重なる場所があります。このまま変更しますか?')) return;
+        const next = renames.size ? renameBlocks(grid, renames) : grid;
+        if (renames.size) {
+          const after = resolveGrid(next);
+          if (errorCount(after) > errorCount(res) && !confirm('同じ名前のブロックができ、番号が重なる場所があります。このまま変更しますか?')) return;
+        }
         const all = sheet.querySelector<HTMLInputElement>('[name=all]')?.checked ?? false;
-        await updateGrids(all ? [rec, ...others] : [rec], next);
+        await updateGrids(all ? [rec, ...others] : [rec], next, colors);
         closeDialog();
-        toast(`ブロック名を${renames.size}件変更しました`);
+        const msg = [renames.size ? `ブロック名を${renames.size}件` : '', colorChanged ? '色' : ''].filter(Boolean).join('と');
+        toast(`${msg}を変更しました`);
       });
     },
   );
 }
+
+const sortKeys = (o: Record<string, number>): Record<string, number> =>
+  Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 
 // ---------------------------------------------------------------- 書き出し
 

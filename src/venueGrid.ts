@@ -441,20 +441,21 @@ const COLORS = {
 };
 
 /** 組ごとの色(塗り・線と文字)。隣り合う番号の組が似た色にならない順に並べてある */
-const PALETTE: { fill: string; line: string }[] = [
-  { fill: '#f8b46a', line: '#a85a12' }, // だいだい
-  { fill: '#8ec5f5', line: '#25649e' }, // 空
-  { fill: '#9ed99a', line: '#347a30' }, // 緑
-  { fill: '#f5a3c7', line: '#a23a6d' }, // 桃
-  { fill: '#f3d36b', line: '#86690a' }, // 黄
-  { fill: '#c3a8f0', line: '#5d3aa3' }, // 紫
-  { fill: '#84d8cc', line: '#1c7a6e' }, // 青緑
-  { fill: '#f39a92', line: '#a3332a' }, // 赤
-  { fill: '#c6e07a', line: '#5d7a14' }, // 黄緑
-  { fill: '#a5b2f2', line: '#3445a3' }, // 藍
-  { fill: '#dcb48c', line: '#6e4c2a' }, // 茶
-  { fill: '#a9cbd8', line: '#33606f' }, // 灰青
+export const BLOCK_PALETTE: { name: string; fill: string; line: string }[] = [
+  { name: 'だいだい', fill: '#f8b46a', line: '#a85a12' },
+  { name: '空', fill: '#8ec5f5', line: '#25649e' },
+  { name: '緑', fill: '#9ed99a', line: '#347a30' },
+  { name: '桃', fill: '#f5a3c7', line: '#a23a6d' },
+  { name: '黄', fill: '#f3d36b', line: '#86690a' },
+  { name: '紫', fill: '#c3a8f0', line: '#5d3aa3' },
+  { name: '青緑', fill: '#84d8cc', line: '#1c7a6e' },
+  { name: '赤', fill: '#f39a92', line: '#a3332a' },
+  { name: '黄緑', fill: '#c6e07a', line: '#5d7a14' },
+  { name: '藍', fill: '#a5b2f2', line: '#3445a3' },
+  { name: '茶', fill: '#dcb48c', line: '#6e4c2a' },
+  { name: '灰青', fill: '#a9cbd8', line: '#33606f' },
 ];
+const PALETTE = BLOCK_PALETTE;
 
 /**
  * ブロック名の共通部分(色分けの単位)。番号・[ ]・( ) の中身を除いたもの。
@@ -467,24 +468,35 @@ export function blockFamily(name: string): string {
   return base ? base.toUpperCase() : name;
 }
 
-/** ブロック名 → 色。共通部分(「組」「ARENA」など)ごとに同じ色。出てきた順に割り当てる */
-export function blockColors(res: ResolvedGrid): Map<string, { fill: string; line: string }> {
+/** 名前から決まる色の番号: 共通部分(「組」「ARENA」など)ごとに同じ色。出てきた順に割り当てる */
+export function autoBlockColors(res: ResolvedGrid): Map<string, number> {
   const fams: string[] = [];
   for (const b of res.blocks) if (!fams.includes(blockFamily(b.name))) fams.push(blockFamily(b.name));
-  return new Map(res.blocks.map((b) => [b.name, PALETTE[fams.indexOf(blockFamily(b.name)) % PALETTE.length]]));
+  return new Map(res.blocks.map((b) => [b.name, fams.indexOf(blockFamily(b.name)) % PALETTE.length]));
+}
+
+/** ブロック名 → 色。manual(ブロック名 → 色の番号)で指定したブロックはその色、ほかは名前から自動 */
+export function blockColors(res: ResolvedGrid, manual?: Record<string, number>): Map<string, { fill: string; line: string }> {
+  const auto = autoBlockColors(res);
+  return new Map(
+    res.blocks.map((b) => {
+      const m = manual?.[b.name];
+      return [b.name, PALETTE[m !== undefined && PALETTE[m] ? m : auto.get(b.name)!]];
+    }),
+  );
 }
 
 /**
  * 会場図の画像(SVG)。地図画面ではこれを画像として表示し、その上にピンを重ねる。
  * color: 組ごとに色を分ける(しないときは全部だいだい色)
  */
-export function renderGridSvg(res: ResolvedGrid, opts: { color?: boolean } = {}): string {
+export function renderGridSvg(res: ResolvedGrid, opts: { color?: boolean; colors?: Record<string, number> } = {}): string {
   const { rows, cols } = res.grid;
   const S = CELL_PX;
   const parts: string[] = [];
   const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const done: boolean[][] = res.cells.map((r) => r.map(() => false));
-  const colors = opts.color ? blockColors(res) : null;
+  const colors = opts.color ? blockColors(res, opts.colors) : null;
   const drawnLabels = new Set<string>(); // 同じ島に同じ名前のラベルが複数あっても、中央に1つだけ描く
 
   for (let r = 0; r < rows; r++) {

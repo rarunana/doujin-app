@@ -22,6 +22,7 @@ export function openDialog(html: string, onReady: (root: HTMLDialogElement) => v
   d.classList.toggle('pop', !!opts.anchor);
   if (opts.anchor) placeAt(d, opts.anchor);
   if (!d.open) d.showModal();
+  d.scrollTop = 0; // 前に開いたダイアログのスクロール位置を引き継がない
   // 開いたときに最初の入力欄へ自動で入らないようにする(スマホでキーボードが開くため)
   if (isTouch()) {
     d.tabIndex = -1;

@@ -363,6 +363,7 @@ export async function saveGrids(dayIds: string[], grids: VenueGrid[]): Promise<s
         updatedAt: now,
       };
       if (grid.hall) rec.hall = grid.hall;
+      if (same?.colors) rec.colors = same.colors; // 読み込み直しても、色分けの指定は残す
       recs.push(rec);
       if (dayId === state.dayId) shown.push(rec.id);
     }
@@ -374,12 +375,16 @@ export async function saveGrids(dayIds: string[], grids: VenueGrid[]): Promise<s
 }
 
 /** シートの中身を書き換える(ブロック名の変更など。id・並びはそのまま) */
-export async function updateGrids(recs: GridRec[], grid: VenueGrid): Promise<void> {
+export async function updateGrids(recs: GridRec[], grid: VenueGrid, colors?: Record<string, number>): Promise<void> {
   const now = Date.now();
   const next = recs.map((r): GridRec => {
     const rec: GridRec = { ...r, name: grid.name, tokens: grid.tokens, updatedAt: now };
     if (grid.hall) rec.hall = grid.hall;
     else delete rec.hall;
+    if (colors) {
+      if (Object.keys(colors).length) rec.colors = colors;
+      else delete rec.colors;
+    }
     return rec;
   });
   await write({ put: { sheets: next } });

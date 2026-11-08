@@ -243,7 +243,7 @@ async function loadMapIfNeeded(): Promise<void> {
     const k = Math.max(1, Math.min(3, Math.sqrt(12_000_000 / Math.max(1, w * h))));
     imgW = Math.round(w * k);
     imgH = Math.round(h * k);
-    objectUrl = URL.createObjectURL(new Blob([renderGridSvg(gridRes, { color: gridColorOn() })], { type: 'image/svg+xml' }));
+    objectUrl = URL.createObjectURL(new Blob([renderGridSvg(gridRes, { color: gridColorOn(), colors: cur.rec.colors })], { type: 'image/svg+xml' }));
   } else {
     imgW = imgH = 0;
     img.removeAttribute('src');
@@ -617,7 +617,7 @@ function renderPanel(): void {
         state.circles.length === 0
           ? 'この日のサークルがまだありません。'
           : unplaced
-            ? `ピンをタップするとサークルの詳細が出ます。会場データに配置番号が無いサークルが${unplaced}件あります(ブロック名の違いなら右上の「⋯」→「会場図」→「ブロック名を変更」、または「ピンを置く」から手で置けます)。`
+            ? `ピンをタップするとサークルの詳細が出ます。会場データに配置番号が無いサークルが${unplaced}件あります(ブロック名の違いなら右上の「⋯」→「会場図」→「ブロック名・色を変更」、または「ピンを置く」から手で置けます)。`
             : 'ピンをタップするとサークルの詳細が出ます。'
       }</p>`
     : '',
@@ -741,7 +741,8 @@ function updateFitButton(): void {
   if (btn.dataset.axis === axis) return;
   btn.dataset.axis = axis;
   btn.setAttribute('aria-label', `${label}に合わせる`);
-  btn.innerHTML = `<span class="fit-ico" aria-hidden="true">${axis === 'w' ? '↔' : '↕'}</span><small>${label}</small>`;
+  // 矢印はどちらも同じ「↕」(文字として表示)。横幅のときは90度回して横向きにする
+  btn.innerHTML = `<span class="fit-ico${axis === 'w' ? ' rot' : ''}" aria-hidden="true">↕\uFE0E</span><small>${label}</small>`;
 }
 
 function clampViewport(): void {
@@ -1112,7 +1113,7 @@ export async function mapMenuPart(ctx: { close: () => void; reopen: () => void }
         ${blocksHtml(res)}
         ${issuesHtml(res)}
         <label class="check-line"><input type="checkbox" data-act="g-color"${gridColorOn() ? ' checked' : ''}>組ごとに色分けする</label>
-        <button type="button" class="btn wide" data-act="g-rename">ブロック名を変更</button>
+        <button type="button" class="btn wide" data-act="g-rename">ブロック名・色を変更</button>
         <button type="button" class="btn wide" data-act="g-export">CSVで書き出す(Excelで編集)</button>
         <button type="button" class="btn danger wide" data-act="g-remove">${multi() ? 'このシートを外す' : 'この日の会場データを外す'}</button>
         <p class="note small">${multi() ? 'このシートに手で置いたピンは、最初のシートに移ります。' : '外しても、手で置いたピンはそのまま残ります。'}</p>
