@@ -20,6 +20,8 @@ import { circleNumbers } from './parseSpace.js';
 import { parseCsv } from './csv.js';
 import { parseSpace } from './parseSpace.js';
 import type { CircleRec } from './types.js';
+import { drawBase, drawFits } from './venueDraw.js';
+import type { VenueDraw } from './venueDraw.js';
 
 export type CellKind = 'aisle' | 'wall' | 'desk' | 'space' | 'label' | 'facility' | 'marker';
 
@@ -38,6 +40,7 @@ export interface VenueGrid {
   cols: number;
   rows: number;
   tokens: string[][]; // CSV のマスの中身そのまま(ブロック名の変更や書き出しで元の書き方を保つ)
+  draw?: VenueDraw; // 描画用データ(あれば、壁・施設はこちらで描く)
   headerRows: number; // CSV で、マス目より上にある行の数(「#会場」の行があれば1)。Excel の行番号を出すのに使う
 }
 
@@ -490,8 +493,9 @@ export function blockColors(res: ResolvedGrid, manual?: Record<string, number>):
  * 会場図の画像(SVG)。地図画面ではこれを画像として表示し、その上にピンを重ねる。
  * color: 組ごとに色を分ける(しないときは全部だいだい色)
  */
-export function renderGridSvg(res: ResolvedGrid, opts: { color?: boolean; colors?: Record<string, number> } = {}): string {
+export function renderGridSvg(res: ResolvedGrid, opts: { color?: boolean; colors?: Record<string, number>; draw?: VenueDraw } = {}): string {
   const { rows, cols } = res.grid;
+  const draw = drawFits(opts.draw, cols, rows) ? opts.draw : null; // あれば、壁・机・施設のマスは描かず、描画用データで描く
   const S = CELL_PX;
   const parts: string[] = [];
   const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -499,9 +503,12 @@ export function renderGridSvg(res: ResolvedGrid, opts: { color?: boolean; colors
   const colors = opts.color ? blockColors(res, opts.colors) : null;
   const drawnLabels = new Set<string>(); // 同じ島に同じ名前のラベルが複数あっても、中央に1つだけ描く
 
+  if (draw) parts.push(drawBase(draw, S, esc));
+
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const cell = res.cells[r][c];
+      if (draw && (cell.kind === 'wall' || cell.kind === 'desk' || cell.kind === 'facility' || cell.kind === 'marker')) continue;
       const x = c * S;
       const y = r * S;
       if (cell.kind === 'wall') parts.push(`<rect x="${x}" y="${y}" width="${S}" height="${S}" fill="${COLORS.wall}"/>`);
@@ -532,6 +539,18 @@ export function renderGridSvg(res: ResolvedGrid, opts: { color?: boolean; colors
         );
       } else if (cell.kind === 'label') {
         const col = colors?.get(cell.text);
+        // 描画用データのある会場は、ブロック記号を通路の高さいっぱいに大きく描く
+        const big = draw ? aisleAt(res.cells, r, c) : null;
+        if (big) {
+          const k = `${cell.text}|${big.x}|${big.y}`;
+          if (drawnLabels.has(k)) continue;
+          drawnLabels.add(k);
+          const fs = Math.min(66, big.h * S * 0.74);
+          parts.push(
+            `<text x="${big.x * S}" y="${big.y * S + fs * 0.36}" font-size="${fs}" text-anchor="middle" fill="${col?.line ?? COLORS.label}" font-weight="900">${esc(cell.text)}</text>`,
+          );
+          continue;
+        }
         const place = res.labelPlaces.get(`${r},${c}`);
         if (place) {
           const k = `${cell.text}|${place.x}|${place.y}`;
@@ -558,7 +577,35 @@ export function renderGridSvg(res: ResolvedGrid, opts: { color?: boolean; colors
       }
     }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${cols * S}" height="${rows * S}" viewBox="0 0 ${cols * S} ${rows * S}" font-family="'Hiragino Sans','Noto Sans JP','Yu Gothic UI',sans-serif"><rect width="100%" height="100%" fill="${COLORS.floor}"/>${parts.join('')}</svg>`;
+  const pad = draw ? draw.padTop * S : 0; // 図の上の余白(ホール名)
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${cols * S}" height="${rows * S + pad}" viewBox="0 ${-pad} ${cols * S} ${rows * S + pad}" font-family="'Hiragino Sans','Noto Sans JP','Yu Gothic UI',sans-serif"><rect y="${-pad}" width="100%" height="100%" fill="${draw ? '#ffffff' : COLORS.floor}"/>${parts.join('')}</svg>`;
+}
+
+/**
+ * ラベルを大きく描く場所: 上下の島の間の通路の真ん中(x, y: 中心、h: 通路の高さ。マス)。
+ * 片側にしか島が無ければ、その島のすぐ隣
+ */
+function aisleAt(cells: GridCell[][], r: number, c: number): { x: number; y: number; h: number } | null {
+  const kind = (y: number, x: number): CellKind | undefined => cells[y]?.[x]?.kind;
+  const isGap = (y: number): boolean => kind(y, c) === 'aisle' || kind(y, c) === 'label';
+  let a = r;
+  let b = r;
+  while (isGap(a - 1)) a--;
+  while (isGap(b + 1)) b++;
+  const solid = (y: number, x: number): boolean => ['space', 'desk', 'wall'].includes(kind(y, x) ?? '');
+  const near = (y: number): boolean => solid(y, c) && (kind(y, c) !== 'wall' || solid(y, c + 1) || solid(y, c - 1)); // 1マスだけの柱は島ではない
+  const up = near(a - 1) && r - a <= 6;
+  const down = near(b + 1) && b - r <= 6;
+  if (!up && !down) return null;
+  // 島の横幅の中心にそろえる
+  const row = up ? a - 1 : b + 1;
+  let x0 = c;
+  let x1 = c;
+  while (solid(row, x0 - 1)) x0--;
+  while (solid(row, x1 + 1)) x1++;
+  const x = (x0 + x1 + 1) / 2;
+  if (up && down) return { x, y: (a + b + 1) / 2, h: Math.min(4, b - a + 1) };
+  return up ? { x, y: a + 1.25, h: 2.5 } : { x, y: b - 0.25, h: 2.5 };
 }
 
 /** 施設の名前。横に収まらず縦長の枠なら縦書き(1文字ずつ並べる)。文字は枠に収まる大きさにする */

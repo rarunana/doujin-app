@@ -1,6 +1,8 @@
 // データは「イベント > 開催日 > サークル > 頒布物」の4階層。
 // それとは別に、イベントごとの全サークル一覧(カタログ)を持てる。
 
+import type { VenueDraw } from './venueDraw.js';
+
 export type Venue = 'bigsight' | 'trc' | 'other';
 
 export interface EventRec {
@@ -28,6 +30,7 @@ export interface GridRec {
   eventId: string;
   name: string; // シートの名前(例: 東京流通センター(GSF/SSF基準)、東1〜3ホール)
   hall?: string; // ホール(例: 東)。あれば、ホールの違うサークルはこのシートで探さない
+  draw?: VenueDraw; // 描画用データ(外壁・建物・施設)。見た目だけで、動線やピンの位置には使わない
   colors?: Record<string, number>; // 色分けの指定: ブロック名 → 色の番号(BLOCK_PALETTE)。無いブロックは名前から自動
   tokens: string[][];
   order: number; // 1日の中のシートの並び

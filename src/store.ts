@@ -5,6 +5,7 @@ import { makeBackup, remapIds } from './backup.js';
 import type { Backup } from './backup.js';
 import { mergeCatalog } from './catalog.js';
 import { getAll, write } from './db.js';
+import { drawFits } from './venueDraw.js';
 import type { CatalogInfo, CatalogRec, CircleRec, DayRec, EventRec, GridRec, RouteMeta, ItemRec, ItemStatus } from './types.js';
 import { uid } from './util.js';
 import type { VenueGrid } from './venueGrid.js';
@@ -363,6 +364,8 @@ export async function saveGrids(dayIds: string[], grids: VenueGrid[]): Promise<s
         updatedAt: now,
       };
       if (grid.hall) rec.hall = grid.hall;
+      const draw = grid.draw ?? same?.draw; // CSVだけ読み込み直したときは、前の描画用データを使い続ける
+      if (drawFits(draw, grid.cols, grid.rows)) rec.draw = draw;
       if (same?.colors) rec.colors = same.colors; // 読み込み直しても、色分けの指定は残す
       recs.push(rec);
       if (dayId === state.dayId) shown.push(rec.id);

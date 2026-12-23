@@ -19,6 +19,8 @@ import {
   spaceCount,
 } from '../venueGrid.js';
 import type { ResolvedGrid, VenueGrid } from '../venueGrid.js';
+import { drawFits, parseDraw } from '../venueDraw.js';
+import type { VenueDraw } from '../venueDraw.js';
 import { closeDialog, download, openDialog, toast } from './dialog.js';
 
 /**
@@ -45,7 +47,7 @@ async function builtins(): Promise<BuiltinVenue[]> {
       if (typeof v?.name !== 'string') continue;
       const files: string[] = typeof v.file === 'string' ? [v.file] : Array.isArray(v.files) ? v.files.filter((f: unknown) => typeof f === 'string') : [];
       if (!files.length) continue;
-      const loaded = await Promise.all(files.map((f) => loadCsv(f, files.length > 1 ? f.replace(/\.[^.]+$/, '') : v.name)));
+      const loaded = await Promise.all(files.map((f) => loadCsv(f, files.length > 1 ? f.replace(/\.[^.]+$/, '') : v.name, v.draw === true)));
       out.push({
         name: v.name,
         note: typeof v.note === 'string' ? v.note : undefined,
@@ -60,10 +62,23 @@ async function builtins(): Promise<BuiltinVenue[]> {
   }
 }
 
-async function loadCsv(file: string, fallbackName: string): Promise<VenueGrid | null> {
+/** 描画用データ(外壁・建物・施設)。無くても会場データは使える */
+async function loadDraw(file: string): Promise<VenueDraw | undefined> {
   try {
     const res = await fetch(`./venues/${encodeURIComponent(file)}`);
-    return res.ok ? parseVenueCsv(decodeText(await res.arrayBuffer()), fallbackName) : null;
+    return res.ok ? (parseDraw(await res.json()) ?? undefined) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function loadCsv(file: string, fallbackName: string, withDraw = false): Promise<VenueGrid | null> {
+  try {
+    const res = await fetch(`./venues/${encodeURIComponent(file)}`);
+    if (!res.ok) return null;
+    const grid = parseVenueCsv(decodeText(await res.arrayBuffer()), fallbackName);
+    if (withDraw) grid.draw = await loadDraw(file.replace(/\.csv$/i, '.draw.json'));
+    return grid;
   } catch {
     return null;
   }
@@ -132,9 +147,9 @@ export async function openGridPicker(): Promise<void> {
       <section class="data-sec">
         <h3>CSVファイルから</h3>
         <label class="btn wide file-btn">CSVを選ぶ
-          <input type="file" accept=".csv,text/csv" data-act="file" hidden>
+          <input type="file" accept=".csv,text/csv,.json,application/json" data-act="file" multiple hidden>
         </label>
-        <p class="note small">Excelで作ったマス目のCSV。書き方は、設定した会場データを「CSVで書き出す」で出したファイルを見本にしてください。</p>
+        <p class="note small">Excelで作ったマス目のCSV。書き方は、設定した会場データを「CSVで書き出す」で出したファイルを見本にしてください。描画用データ(〇〇.draw.json)があれば、CSVと一緒に選びます。</p>
       </section>
       <div class="actions">
         <span class="spacer"></span>
@@ -145,12 +160,20 @@ export async function openGridPicker(): Promise<void> {
       const sheet = dlg.querySelector<HTMLElement>('.sheet')!;
       sheet.querySelector<HTMLInputElement>('[data-act=file]')!.addEventListener('change', async (e) => {
         const input = e.target as HTMLInputElement;
-        const file = input.files?.[0];
+        const files = [...(input.files ?? [])];
         input.value = '';
-        if (!file) return;
+        if (!files.length) return;
         try {
+          const jsons = files.filter((x) => /\.json$/i.test(x.name));
+          const file = files.find((x) => !jsons.includes(x));
+          if (!file) throw new Error('CSVも一緒に選んでください(描画用データだけでは読み込めません)');
           const grid = parseVenueCsv(decodeText(await file.arrayBuffer()), file.name.replace(/\.[^.]+$/, ''));
           if (grid.rows === 0 || grid.cols === 0) throw new Error('CSVが空です(1行目の「#会場」の下にマス目を書いてください)');
+          if (jsons.length) {
+            const draw = parseDraw(JSON.parse(await jsons[0].text()));
+            if (!drawFits(draw ?? undefined, grid.cols, grid.rows)) throw new Error('描画用データが、このCSVの大きさと合いません');
+            grid.draw = draw!;
+          }
           openGridConfirm([grid]);
         } catch (err) {
           toast(err instanceof Error ? err.message : String(err));
@@ -167,7 +190,7 @@ export async function openGridPicker(): Promise<void> {
             if (!v.grids.length) toast(`「${v.name}」のCSVはまだ空です。public/venues のCSVにマス目を書いてから使ってください`);
             else openGridConfirm(v.grids, v.empty);
           }
-          if (btn.dataset.act === 'reuse') openGridConfirm([gridFromTokens(reuse[i].name, reuse[i].tokens, reuse[i].hall)]);
+          if (btn.dataset.act === 'reuse') openGridConfirm([{ ...gridFromTokens(reuse[i].name, reuse[i].tokens, reuse[i].hall), draw: reuse[i].draw }]);
         } catch (err) {
           toast(err instanceof Error ? err.message : String(err));
         }

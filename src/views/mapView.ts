@@ -24,6 +24,7 @@ import {
   state,
 } from '../store.js';
 import type { CircleRec, GridRec } from '../types.js';
+import { drawFits } from '../venueDraw.js';
 import { buildGridIndex, CELL_PX, gridFromTokens, renderGridSvg, resolveGrid, spaceCount } from '../venueGrid.js';
 import type { GridIndex, ResolvedGrid } from '../venueGrid.js';
 import { compareSpace, esc, spaceLabel } from '../util.js';
@@ -80,6 +81,7 @@ let gridIdx: GridIndex | null = null;
 const multi = (): boolean => sheets.length > 1;
 let imgW = 0;
 let imgH = 0;
+let imgPad = 0; // 図の上の余白(ホール名)の高さ
 let objectUrl: string | null = null;
 let loadToken = 0;
 
@@ -240,10 +242,13 @@ async function loadMapIfNeeded(): Promise<void> {
     // 大きめ(画素数 約1200万まで・最大3倍)の大きさで描かせる
     const w = gridRes.grid.cols * CELL_PX;
     const h = gridRes.grid.rows * CELL_PX;
-    const k = Math.max(1, Math.min(3, Math.sqrt(12_000_000 / Math.max(1, w * h))));
+    // 描画用データのホール名は、図の上の余白に描く。画像だけ上へはみ出させ、マス目の座標(ピン・動線)は変えない
+    const pad = drawFits(cur.rec.draw, gridRes.grid.cols, gridRes.grid.rows) ? cur.rec.draw.padTop * CELL_PX : 0;
+    const k = Math.max(1, Math.min(3, Math.sqrt(12_000_000 / Math.max(1, w * (h + pad)))));
     imgW = Math.round(w * k);
     imgH = Math.round(h * k);
-    objectUrl = URL.createObjectURL(new Blob([renderGridSvg(gridRes, { color: gridColorOn(), colors: cur.rec.colors })], { type: 'image/svg+xml' }));
+    imgPad = Math.round(pad * k);
+    objectUrl = URL.createObjectURL(new Blob([renderGridSvg(gridRes, { color: gridColorOn(), colors: cur.rec.colors, draw: cur.rec.draw })], { type: 'image/svg+xml' }));
   } else {
     imgW = imgH = 0;
     img.removeAttribute('src');
@@ -251,7 +256,8 @@ async function loadMapIfNeeded(): Promise<void> {
     return;
   }
   img.width = imgW;
-  img.height = imgH;
+  img.height = imgH + imgPad;
+  img.style.marginTop = `${-imgPad}px`;
   img.src = objectUrl;
   if (!sameView) {
     const saved = viewports.get(view);

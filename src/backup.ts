@@ -1,6 +1,7 @@
 // バックアップ(JSON)の形式と、読み込み時の検証。
 // 画面やデータベースに依存しない純粋な処理だけを置く。
 
+import { parseDraw } from './venueDraw.js';
 import type { CatalogRec, CircleRec, DayRec, EventRec, GridRec, ItemRec, ItemStatus, Priority, Venue } from './types.js';
 import { toXHandle } from './util.js';
 
@@ -170,6 +171,8 @@ function toGrid(v: unknown): GridRec | null {
     updatedAt: num(v.updatedAt, Date.now()),
   };
   if (str(v.hall)) g.hall = str(v.hall);
+  const draw = parseDraw(v.draw);
+  if (draw) g.draw = draw;
   if (isObj(v.colors)) {
     const colors: Record<string, number> = {};
     for (const [k, c] of Object.entries(v.colors)) if (k && Number.isInteger(c) && (c as number) >= 0) colors[k] = c as number;
